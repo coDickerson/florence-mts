@@ -27,19 +27,19 @@ export async function getRecord(db: Db, householdId: string): Promise<HouseholdR
   const [g] = await db.select().from(guardians).where(eq(guardians.householdId, householdId));
   const [c] = await db.select().from(children).where(eq(children.householdId, householdId));
   if (!g || !c) throw new Error(`household ${householdId} has no guardian/child`);
-  const facts = new Map((await latestFacts(db, householdId)).map((f) => [f.key, f.value as any]));
+  const facts = new Map((await latestFacts(db, householdId)).map((f) => [f.key, f.value as unknown]));
   const grants = await db
     .select()
     .from(consentGrants)
     .where(and(eq(consentGrants.householdId, householdId), isNull(consentGrants.revokedAt)));
-  const addr = facts.get('address') ?? {};
-  const plan = facts.get('plan') ?? {};
+  const addr = (facts.get('address') ?? {}) as { city?: string; street?: string; zip?: string };
+  const plan = (facts.get('plan') ?? {}) as { name?: string; memberId?: string };
   return {
     householdId,
     guardian: { id: g.id, name: g.name, phone: g.phone, email: g.email },
     child: { id: c.id, name: c.name, dob: c.dob, ageYears: ageYears(c.dob, new Date()) },
-    diagnoses: facts.get('diagnosis') ?? [],
-    meds: facts.get('meds') ?? [],
+    diagnoses: (facts.get('diagnosis') as string[] | undefined) ?? [],
+    meds: (facts.get('meds') as string[] | undefined) ?? [],
     plan: { name: plan.name ?? '', memberId: plan.memberId ?? '' },
     city: addr.city ?? '',
     address: addr.street ?? '',

@@ -1,0 +1,120 @@
+import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
+import type { Db } from '@/db/client';
+import { candidates, criterionChecks, drafts, ledgerEntries, messages, providers } from '@/db/schema';
+import { checkById, selectChecks } from '@/domain/checks';
+import { getRecord } from '@/domain/memory';
+import { simNow } from '@/domain/clock';
+import type { CandidateView, DraftView, LedgerEntryView, MsgView, SyncRes } from '@/lib/api-types';
+import { isBusy } from './turns';
+
+const FIELD_LABEL: Record<string, string> = {
+  need: 'the care need',
+  age: "leo's age",
+  plan_name: 'your plan name',
+  city: 'your city',
+  child_name: "leo's name",
+  dob: 'his date of birth',
+  member_id: 'his member id',
+  address: 'your address',
+  guardian_contact: 'your name / phone',
+  'dx:autism': 'that leo is autistic',
+  meds: 'his medications',
+  records: 'records',
+};
+const labels = (fields: unknown) =>
+  ((fields as string[]) ?? []).filter((f) => !['need', 'age', 'plan_name', 'city'].includes(f)).map((f) => FIELD_LABEL[f] ?? f);
+
+export async function buildSync(db: Db, h: string, after: number): Promise<SyncRes> {
+  const msgs = await db
+    .select({ m: messages, providerName: providers.name })
+    .from(messages)
+    .leftJoin(providers, eq(providers.id, messages.providerId))
+    .where(and(eq(messages.householdId, h), gt(messages.seq, after), or(eq(messages.thread, 'parent'), eq(messages.direction, 'in'))))
+    .orderBy(asc(messages.seq))
+    .limit(200);
+  const ds = await db
+    .select()
+    .from(drafts)
+    .where(and(eq(drafts.householdId, h), inArray(drafts.status, ['pending', 'approved', 'sent', 'expired', 'rejected', 'cancelled'])))
+    .orderBy(desc(drafts.updatedAt))
+    .limit(30);
+  const record = await getRecord(db, h);
+  const checkDefs = selectChecks(record);
+  const cands = await db
+    .select({ c: candidates, p: providers })
+    .from(candidates)
+    .innerJoin(providers, eq(providers.id, candidates.providerId))
+    .where(eq(candidates.householdId, h))
+    .orderBy(asc(providers.distanceMi));
+  const checks = await db.select().from(criterionChecks).where(eq(criterionChecks.householdId, h));
+  const [{ maxSeq } = { maxSeq: after }] = await db
+    .select({ maxSeq: messages.seq })
+    .from(messages)
+    .where(eq(messages.householdId, h))
+    .orderBy(desc(messages.seq))
+    .limit(1);
+
+  const messagesOut: MsgView[] = msgs.map(({ m, providerName }) => ({
+    seq: m.seq,
+    id: m.id,
+    clientMsgId: m.clientMsgId ?? undefined,
+    thread: m.thread as 'parent' | 'office',
+    providerName: providerName ?? undefined,
+    author: m.author as MsgView['author'],
+    body: m.body,
+    createdAt: m.createdAt.toISOString(),
+  }));
+  const draftsOut: DraftView[] = ds
+    .filter((d) => d.tier !== 'standing') // standing inquiries are in the ledger, not cards
+    .map((d) => ({
+      id: d.id,
+      version: d.version,
+      bodyHash: d.bodyHash,
+      kind: d.kind,
+      recipientName: d.recipientLabel,
+      body: d.body,
+      disclosed: labels(d.disclosed),
+      tier: d.tier as DraftView['tier'],
+      status: d.status as DraftView['status'],
+      expiresAt: d.expiresAt?.toISOString() ?? null,
+    }));
+  const candidatesOut: CandidateView[] = cands.map(({ c, p }) => ({
+    id: c.id,
+    providerId: p.id,
+    name: p.name,
+    distanceMi: p.distanceMi,
+    state: c.state,
+    checks: checkDefs.map((def) => {
+      const row = checks.find((x) => x.candidateId === c.id && x.checkId === def.id);
+      return {
+        id: def.id,
+        label: checkById(def.id)?.label ?? def.id,
+        importance: def.importance,
+        status: (row?.status ?? 'unknown') as CandidateView['checks'][number]['status'],
+        value: row?.value == null ? undefined : typeof row.value === 'object' ? JSON.stringify(row.value) : String(row.value),
+        quote: row?.evidenceQuote ?? undefined,
+        checkedAt: row?.checkedAt?.toISOString(),
+      };
+    }),
+  }));
+  return {
+    messages: messagesOut,
+    drafts: draftsOut,
+    candidates: candidatesOut,
+    lastSeq: Math.max(after, maxSeq ?? 0),
+    simNow: (await simNow(db, h)).toISOString(),
+    busy: await isBusy(db, h),
+  };
+}
+
+export async function buildLedger(db: Db, h: string): Promise<LedgerEntryView[]> {
+  const rows = await db.select().from(ledgerEntries).where(eq(ledgerEntries.householdId, h)).orderBy(desc(ledgerEntries.sentAt));
+  return rows.map((l) => ({
+    id: l.id,
+    sentAt: l.sentAt.toISOString(),
+    recipientName: l.recipientLabel,
+    body: l.body,
+    disclosed: labels(l.disclosed),
+    basis: l.basis as LedgerEntryView['basis'],
+  }));
+}

@@ -22,6 +22,13 @@
       "when": 1797288216313,
       "tag": "0002_lock_data_api",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797288736644,
+      "tag": "0003_turn_lease",
+      "breakpoints": true
     }
   ]
 }

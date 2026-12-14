@@ -31,6 +31,10 @@ export const households = pgTable('household', {
   sessionTokenHash: text('session_token_hash').notNull().unique(),
   timezone: text('timezone').notNull().default('America/Los_Angeles'),
   simClockOffsetMs: bigint('sim_clock_offset_ms', { mode: 'number' }).notNull().default(0),
+  /** Lease so only one worker runs florence for a household at a time (pooler-safe, unlike session advisory locks). */
+  turnLeaseUntil: timestamp('turn_lease_until', { withTimezone: true }),
+  lastTurnFailedAt: timestamp('last_turn_failed_at', { withTimezone: true }),
+  createdIp: text('created_ip'),
   createdAt: createdAt(),
 });
 

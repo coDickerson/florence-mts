@@ -1,0 +1,278 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import type { Db } from '@/db/client';
+import {
+  candidates,
+  careCases,
+  consentGrants,
+  criterionChecks,
+  drafts,
+  eventLog,
+  ledgerEntries,
+  providers,
+} from '@/db/schema';
+import { checkById } from '@/domain/checks';
+import { simNow } from '@/domain/clock';
+import { approveDraft, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
+import { verifyQuote } from '@/domain/evidence';
+import { getFacts, upsertFact } from '@/domain/memory';
+import { BookingError, requestBooking } from '@/engine/booking';
+import { maybeDraftSca } from '@/engine/sca';
+import { getRecord } from '@/domain/memory';
+
+export interface ToolContext {
+  db: Db;
+  householdId: string;
+  /** Dana's new messages this turn — the only text that can justify approvals or memory changes. */
+  parentText: string;
+  parentMessageId: string;
+}
+
+type Handler = (ctx: ToolContext, input: never) => Promise<unknown>;
+interface ToolDef {
+  description: string;
+  schema: z.ZodObject;
+  run: Handler;
+}
+
+const quoteField = z
+  .string()
+  .min(2)
+  .describe("Dana's exact words from her new message that justify this action (copied verbatim)");
+
+const requireQuote = (ctx: ToolContext, quote: string) => {
+  if (!verifyQuote(ctx.parentText, quote) && !ctx.parentText.toLowerCase().includes(quote.trim().toLowerCase()))
+    throw new ToolRefusal("quote not found in dana's message; ask her instead of assuming");
+};
+
+export class ToolRefusal extends Error {}
+
+const pendingDrafts = (db: Db, h: string) =>
+  db
+    .select()
+    .from(drafts)
+    .where(and(eq(drafts.householdId, h), eq(drafts.status, 'pending')))
+    .orderBy(desc(drafts.createdAt));
+
+const MEMORY_KEYS = ['plan', 'notes', 'availability', 'address', 'pcp', 'meds'] as const;
+
+export const TOOLS: Record<string, ToolDef> = {
+  get_status: {
+    description: 'Current search: each office, its state, what is confirmed/refuted (with office quotes), and drafts waiting on Dana.',
+    schema: z.object({}),
+    run: async ({ db, householdId: h }) => {
+      const [cs] = await db.select().from(careCases).where(eq(careCases.householdId, h));
+      const rows = await db
+        .select({ id: candidates.id, state: candidates.state, name: providers.name, distanceMi: providers.distanceMi, slots: candidates.offeredSlots })
+        .from(candidates)
+        .innerJoin(providers, eq(providers.id, candidates.providerId))
+        .where(eq(candidates.householdId, h));
+      const checks = await db.select().from(criterionChecks).where(eq(criterionChecks.householdId, h));
+      const pend = await pendingDrafts(db, h);
+      return {
+        caseStatus: cs?.status,
+        need: cs?.need,
+        preferences: cs?.preferences,
+        offices: rows.map((r) => ({
+          candidateId: r.id,
+          name: r.name,
+          distanceMi: r.distanceMi,
+          state: r.state,
+          offeredSlots: r.slots,
+          checks: checks
+            .filter((c) => c.candidateId === r.id && c.status !== 'unknown')
+            .map((c) => ({ check: checkById(c.checkId)?.label ?? c.checkId, status: c.status, quote: c.evidenceQuote })),
+        })),
+        waitingOnDana: pend.map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, reasons: d.tierReasons })),
+      };
+    },
+  },
+  get_ledger: {
+    description: "Everything florence has sent in Dana's name: when, to whom, exact text, what it shared, and why it was allowed.",
+    schema: z.object({}),
+    run: async ({ db, householdId: h }) =>
+      (await db.select().from(ledgerEntries).where(eq(ledgerEntries.householdId, h)).orderBy(desc(ledgerEntries.sentAt)).limit(30)).map(
+        (l) => ({ sentAt: l.sentAt, to: l.recipientLabel, body: l.body, shared: l.disclosed, basis: l.basis }),
+      ),
+  },
+  get_record: {
+    description: 'What florence knows about the family, each fact with its source.',
+    schema: z.object({}),
+    run: async ({ db, householdId: h }) => getFacts(db, h),
+  },
+  update_memory: {
+    description: "Record a fact Dana just told you (e.g. new insurance, availability like 'mornings only', corrections). Plan changes reset plan checks.",
+    schema: z.object({ key: z.enum(MEMORY_KEYS), value: z.string().min(1).max(500), quote: quoteField }),
+    run: async (ctx, input: { key: (typeof MEMORY_KEYS)[number]; value: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      const value = input.key === 'plan' ? { name: input.value, memberId: (await getRecord(ctx.db, ctx.householdId)).plan.memberId } : input.value;
+      const r = await upsertFact(ctx.db, ctx.householdId, {
+        subject: 'child',
+        key: input.key,
+        value,
+        sourceType: 'parent_message',
+        sourceRef: `message:${ctx.parentMessageId}`,
+      });
+      return { saved: true, invalidatedChecks: r.invalidatedChecks };
+    },
+  },
+  approve_pending_draft: {
+    description:
+      "Approve a waiting draft because Dana clearly said yes to it in words. Only works when exactly one draft is waiting; if several are, ask her which (by recipient). 'yes but change X' is an edit, not an approval.",
+    schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
+    run: async (ctx, input: { draftId: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      const pend = await pendingDrafts(ctx.db, ctx.householdId);
+      if (pend.length !== 1) throw new ToolRefusal(`ambiguous: ${pend.length} drafts are waiting. ask dana which one (name the recipients).`);
+      const d = pend[0];
+      if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft that is waiting');
+      const now = await simNow(ctx.db, ctx.householdId);
+      return approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
+    },
+  },
+  reject_draft: {
+    description: "Don't send a waiting draft (Dana said no).",
+    schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
+    run: async (ctx, input: { draftId: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      return rejectDraft(ctx.db, ctx.householdId, input.draftId, await simNow(ctx.db, ctx.householdId));
+    },
+  },
+  cancel_message: {
+    description: 'Stop something florence was going to send. If it already went out, the result says so — tell Dana honestly.',
+    schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
+    run: async (ctx, input: { draftId: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      return cancelDraft(ctx.db, ctx.householdId, input.draftId, await simNow(ctx.db, ctx.householdId));
+    },
+  },
+  edit_draft: {
+    description: "Change a waiting draft's text as Dana asked. Creates a new version she must approve.",
+    schema: z.object({ draftId: z.string().uuid(), newBody: z.string().min(1).max(3000), expectedVersion: z.number().int() }),
+    run: async (ctx, input: { draftId: string; newBody: string; expectedVersion: number }) => {
+      const d = await editDraft(ctx.db, ctx.householdId, input.draftId, input.newBody, input.expectedVersion, await simNow(ctx.db, ctx.householdId));
+      return { draftId: d.id, version: d.version, needsApproval: true };
+    },
+  },
+  request_booking: {
+    description: 'Draft a booking request for the time an office offered (Dana must approve the exact text). Use when Dana wants that slot.',
+    schema: z.object({ candidateId: z.string().uuid(), quote: quoteField }),
+    run: async (ctx, input: { candidateId: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      try {
+        const d = await requestBooking(ctx.db, ctx.householdId, input.candidateId);
+        return { draftId: d.id, needsApproval: true };
+      } catch (e) {
+        if (e instanceof BookingError || e instanceof PolicyError) throw new ToolRefusal(e.message);
+        throw e;
+      }
+    },
+  },
+  message_office: {
+    description: "Draft a custom message to an office on this search (e.g. a question Dana wants asked). Always shown to Dana for approval first.",
+    schema: z.object({ candidateId: z.string().uuid(), body: z.string().min(1).max(2000) }),
+    run: async (ctx, input: { candidateId: string; body: string }) => {
+      const [c] = await ctx.db
+        .select({ c: candidates, name: providers.name })
+        .from(candidates)
+        .innerJoin(providers, eq(providers.id, candidates.providerId))
+        .where(and(eq(candidates.id, input.candidateId), eq(candidates.householdId, ctx.householdId)));
+      if (!c) throw new ToolRefusal('no such office on this search');
+      try {
+        const d = await createDraft(ctx.db, ctx.householdId, {
+          caseId: c.c.caseId,
+          candidateId: c.c.id,
+          kind: 'share_info',
+          recipientProviderId: c.c.providerId,
+          recipientLabel: c.name,
+          body: input.body,
+          declared: [],
+          authoredBy: 'model',
+          now: await simNow(ctx.db, ctx.householdId),
+        });
+        return { draftId: d.id, needsApproval: true };
+      } catch (e) {
+        if (e instanceof PolicyError) throw new ToolRefusal(e.message);
+        throw e;
+      }
+    },
+  },
+  set_disclosure: {
+    description:
+      "Let florence mention a specific thing (currently only Leo's autism) in general questions to offices without asking each time — only when Dana explicitly says so. Can also turn it off.",
+    schema: z.object({ field: z.enum(['dx:autism']), allow: z.boolean(), quote: quoteField }),
+    run: async (ctx, input: { field: string; allow: boolean; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      const scope = `disclose:${input.field}`;
+      if (input.allow) {
+        await ctx.db.insert(consentGrants).values({ householdId: ctx.householdId, scope });
+      } else {
+        await ctx.db
+          .update(consentGrants)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(consentGrants.householdId, ctx.householdId), eq(consentGrants.scope, scope), isNull(consentGrants.revokedAt)));
+      }
+      await ctx.db.insert(eventLog).values({ householdId: ctx.householdId, type: 'consent_changed', data: { scope, allow: input.allow } });
+      return { ok: true };
+    },
+  },
+  set_search_preferences: {
+    description: 'Change the search radius (miles) or note a preference Dana stated.',
+    schema: z.object({ maxDistanceMi: z.number().min(1).max(100).optional(), note: z.string().max(300).optional(), quote: quoteField }),
+    run: async (ctx, input: { maxDistanceMi?: number; note?: string; quote: string }) => {
+      requireQuote(ctx, input.quote);
+      const [cs] = await ctx.db.select().from(careCases).where(eq(careCases.householdId, ctx.householdId));
+      const prefs = { ...(cs.preferences as object), ...(input.maxDistanceMi ? { maxDistanceMi: input.maxDistanceMi } : {}), ...(input.note ? { note: input.note } : {}) };
+      await ctx.db.update(careCases).set({ preferences: prefs, version: cs.version + 1 }).where(eq(careCases.id, cs.id));
+      return { ok: true, preferences: prefs };
+    },
+  },
+  pause_search: {
+    description: 'Pause or resume all outreach (e.g. Dana is overwhelmed or asks to stop). Paused = no new messages to offices.',
+    schema: z.object({ paused: z.boolean() }),
+    run: async (ctx, input: { paused: boolean }) => {
+      await ctx.db
+        .update(careCases)
+        .set({ status: input.paused ? 'paused' : 'active' })
+        .where(and(eq(careCases.householdId, ctx.householdId), inArray(careCases.status, input.paused ? ['active'] : ['paused'])));
+      return { ok: true };
+    },
+  },
+  draft_out_of_network_request: {
+    description:
+      "Draft a single-case-agreement request to Dana's plan, using the log of offices contacted, so an out-of-network specialist can see Leo at in-network cost. Dana approves before it goes.",
+    schema: z.object({ quote: quoteField }),
+    run: async (ctx, input: { quote: string }) => {
+      requireQuote(ctx, input.quote);
+      const [cs] = await ctx.db.select().from(careCases).where(eq(careCases.householdId, ctx.householdId));
+      const r = await getRecord(ctx.db, ctx.householdId);
+      const msg = await maybeDraftSca(ctx.db, ctx.householdId, cs.id, r, await simNow(ctx.db, ctx.householdId), true);
+      return msg ? { drafted: true } : { drafted: false, reason: 'one already exists' };
+    },
+  },
+};
+
+export const toolSpecs: Anthropic.Tool[] = Object.entries(TOOLS).map(([name, t]) => ({
+  name,
+  description: t.description,
+  input_schema: z.toJSONSchema(t.schema) as Anthropic.Tool.InputSchema,
+}));
+
+/** Every model tool call goes through here: unknown tool → error, invalid input → error, policy refusals → error text. */
+export async function executeTool(ctx: ToolContext, name: string, input: unknown): Promise<{ ok: boolean; content: string }> {
+  const def = TOOLS[name];
+  if (!def) return { ok: false, content: `unknown tool ${name}` };
+  const parsed = def.schema.strict().safeParse(input);
+  if (!parsed.success) return { ok: false, content: `invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}` };
+  try {
+    const out = await def.run(ctx, parsed.data as never);
+    return { ok: true, content: JSON.stringify(out ?? { ok: true }) };
+  } catch (e) {
+    if (e instanceof ToolRefusal || e instanceof PolicyError) {
+      await ctx.db.insert(eventLog).values({ householdId: ctx.householdId, type: 'tool_refused', data: { name, reason: e.message } });
+      return { ok: false, content: `refused: ${e.message}` };
+    }
+    throw e;
+  }
+}
