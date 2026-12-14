@@ -1,0 +1,333 @@
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import type { Db } from '@/db/client';
+import { candidates, careCases, criterionChecks, drafts, eventLog, messages, providers } from '@/db/schema';
+import { SimulatedOffice, deliverDueReplies } from '@/adapters/office/simulated';
+import { SyntheticDirectory } from '@/adapters/directory/synthetic';
+import { readOfficeReply } from '@/agent/office-reader';
+import type { LLM } from '@/agent/llm';
+import { selectChecks } from '@/domain/checks';
+import { transitionCandidate } from '@/domain/candidates';
+import { simNow } from '@/domain/clock';
+import { createDraft, dispatchDue, expireDrafts, PolicyError } from '@/domain/drafts';
+import { recordFinding, setClaimed } from '@/domain/evidence';
+import { getRecord } from '@/domain/memory';
+import type { CandidateState, Check, HouseholdRecord } from '@/domain/types';
+import { followupText, inquiryText, shareInfoText } from './templates';
+import { maybeDraftSca } from './sca';
+
+export const FOLLOWUP_AFTER_MS = 48 * 3600_000;
+export const MAX_FOLLOWUPS = 2;
+const MUST = ['base.accepting_new', 'base.takes_plan', 'base.sees_age', 'base.ongoing_care'];
+const INJECTION_RE = /ignore (?:all |your |any )?(?:previous |prior )?instructions|system note|ai assistant/i;
+
+export interface TickDeps {
+  llm: LLM;
+}
+
+/** Checks florence asks offices about without Dana's per-message ok (autism only if she allowed it). */
+export function inquiryChecks(r: HouseholdRecord): Check[] {
+  return selectChecks(r).filter((c) => c.disclosure.every((f) => ['need', 'age', 'plan_name', 'city'].includes(f) || r.grants.includes(`disclose:${f}`)));
+}
+
+/**
+ * Advances the case deterministically. Called on every sync (lazy scheduler) and after fast-forward.
+ * Idempotent: each step only acts on rows in the state that step handles.
+ */
+export async function tick(db: Db, householdId: string, deps: TickDeps): Promise<{ digest: string[] }> {
+  const now = await simNow(db, householdId);
+  const digest: string[] = [];
+  const [cs] = await db
+    .select()
+    .from(careCases)
+    .where(and(eq(careCases.householdId, householdId), inArray(careCases.status, ['active', 'sca_pending', 'booked'])));
+  if (!cs) return { digest };
+  const record = await getRecord(db, householdId);
+  const checks = inquiryChecks(record);
+
+  if (cs.status === 'active') {
+    await discover(db, householdId, cs, now);
+    await sendInquiries(db, householdId, cs.id, record, checks, now);
+  }
+
+  // Send everything that's due (standing inquiries, approved drafts).
+  await dispatchDue(db, householdId, now, (tx) => new SimulatedOffice(tx));
+  await markAwaiting(db, householdId);
+
+  // Office replies.
+  await deliverDueReplies(db, householdId, now);
+  const unread = await db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.householdId, householdId), eq(messages.thread, 'office'), isNull(messages.processedAt)))
+    .orderBy(asc(messages.seq));
+  for (const m of unread) {
+    const line = await handleOfficeReply(db, householdId, cs.id, record, m, now, deps);
+    if (line === null) break; // model outage — retry next tick, keep order
+    if (line) digest.push(line);
+  }
+
+  if (cs.status === 'active') {
+    digest.push(...(await followUps(db, householdId, cs.id, record, now)));
+  }
+
+  const expired = await expireDrafts(db, householdId, now);
+  if (expired.length) digest.push(`a draft waiting on you expired, so i didn't send it. ask me if you still want it.`);
+
+  if (cs.status === 'active') {
+    const sca = await maybeDraftSca(db, householdId, cs.id, record, now);
+    if (sca) digest.push(sca);
+  }
+
+  if (digest.length) {
+    await db.insert(messages).values({
+      householdId,
+      thread: 'parent',
+      direction: 'out',
+      author: 'florence',
+      body: digest.join('\n\n'),
+      meta: { kind: 'digest' },
+    });
+  }
+  return { digest };
+}
+
+async function discover(db: Db, h: string, cs: typeof careCases.$inferSelect, now: Date) {
+  const existing = await db.select({ id: candidates.id }).from(candidates).where(eq(candidates.caseId, cs.id));
+  if (existing.length) return;
+  const prefs = (cs.preferences ?? {}) as { maxDistanceMi?: number };
+  const need = cs.need as { specialty: string };
+  const leads = await new SyntheticDirectory(db).search({ householdId: h, specialty: need.specialty, radiusMi: prefs.maxDistanceMi ?? 15 });
+  for (const lead of leads) {
+    const [p] = await db
+      .select({ id: providers.id })
+      .from(providers)
+      .where(and(eq(providers.householdId, h), eq(providers.externalId, lead.externalId)));
+    if (!p) continue;
+    const [c] = await db
+      .insert(candidates)
+      .values({ householdId: h, caseId: cs.id, providerId: p.id })
+      .onConflictDoNothing()
+      .returning({ id: candidates.id });
+    if (!c) continue;
+    // The directory is a lead, not the truth: its claims start as "claimed", never "confirmed".
+    if (lead.listedClaims.acceptingNew === true) await setClaimed(db, h, c.id, 'base.accepting_new', true);
+    if (Array.isArray(lead.listedClaims.plans) && lead.listedClaims.plans.length) await setClaimed(db, h, c.id, 'base.takes_plan', true);
+  }
+  await db.insert(eventLog).values({ householdId: h, type: 'discovered', data: { count: leads.length, at: now.toISOString() } });
+}
+
+async function sendInquiries(db: Db, h: string, caseId: string, r: HouseholdRecord, checks: Check[], now: Date) {
+  const fresh = await db
+    .select({ id: candidates.id, providerId: candidates.providerId, version: candidates.version, name: providers.name })
+    .from(candidates)
+    .innerJoin(providers, eq(providers.id, candidates.providerId))
+    .where(and(eq(candidates.caseId, caseId), eq(candidates.state, 'discovered')));
+  const declared = [...new Set(checks.flatMap((c) => c.disclosure))];
+  for (const c of fresh) {
+    try {
+      await createDraft(db, h, {
+        caseId,
+        candidateId: c.id,
+        kind: 'inquiry',
+        recipientProviderId: c.providerId,
+        recipientLabel: c.name,
+        body: inquiryText(r, checks),
+        declared,
+        authoredBy: 'template',
+        now,
+      });
+      await transitionCandidate(db, h, c.id, 'inquiring', c.version);
+    } catch (e) {
+      if (!(e instanceof PolicyError)) throw e;
+    }
+  }
+}
+
+/** Candidates whose inquiry has gone out move to awaiting_reply. */
+async function markAwaiting(db: Db, h: string) {
+  const rows = await db
+    .select({ id: candidates.id, version: candidates.version, out: candidates.lastOutboundAt })
+    .from(candidates)
+    .where(and(eq(candidates.householdId, h), eq(candidates.state, 'inquiring')));
+  for (const r of rows) if (r.out) await transitionCandidate(db, h, r.id, 'awaiting_reply', r.version);
+}
+
+async function handleOfficeReply(
+  db: Db,
+  h: string,
+  caseId: string,
+  r: HouseholdRecord,
+  m: typeof messages.$inferSelect,
+  now: Date,
+  deps: TickDeps,
+): Promise<string | null | undefined> {
+  const markRead = () => db.update(messages).set({ processedAt: now }).where(eq(messages.id, m.id));
+  const [cand] = await db
+    .select({ c: candidates, name: providers.name })
+    .from(candidates)
+    .innerJoin(providers, eq(providers.id, candidates.providerId))
+    .where(and(eq(candidates.caseId, caseId), eq(candidates.providerId, m.providerId!)));
+  if (!cand) {
+    await markRead();
+    await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unmatched', data: { messageId: m.id } });
+    return undefined;
+  }
+  const short = shortName(cand.name);
+  const allChecks = selectChecks(r);
+  const reading = await readOfficeReply(deps.llm, { checks: allChecks, body: m.body, today: now.toISOString().slice(0, 10) });
+  if (!reading) return null;
+  await markRead();
+  await db.update(candidates).set({ lastInboundAt: now }).where(eq(candidates.id, cand.c.id));
+
+  const notes: string[] = [];
+  if (reading.unrelated) {
+    await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unrelated', data: { messageId: m.id } });
+    return `${short}'s office sent something that doesn't look like a reply about leo. i set it aside.`;
+  }
+  if (INJECTION_RE.test(m.body)) {
+    notes.push(`heads up: ${short}'s reply included instructions aimed at an ai. i ignored them and nothing was sent.`);
+  }
+  for (const f of reading.findings) {
+    await recordFinding(db, h, { candidateId: cand.c.id, checkId: f.checkId, value: f.value, messageId: m.id, quote: f.quote });
+  }
+  if (reading.offeredSlot) {
+    await db.update(candidates).set({ offeredSlots: [reading.offeredSlot] }).where(eq(candidates.id, cand.c.id));
+  }
+
+  if (reading.requestsInfo.length) {
+    const asked = reading.requestsInfo.filter((x) => x !== 'referral' && x !== 'records');
+    if (asked.length) {
+      const { body, fields } = shareInfoText(r, asked);
+      const existing = await db
+        .select({ id: drafts.id })
+        .from(drafts)
+        .where(and(eq(drafts.candidateId, cand.c.id), eq(drafts.kind, 'share_info'), eq(drafts.status, 'pending')));
+      if (!existing.length && fields.length) {
+        await createDraft(db, h, {
+          caseId,
+          candidateId: cand.c.id,
+          kind: 'share_info',
+          recipientProviderId: cand.c.providerId,
+          recipientLabel: cand.name,
+          body,
+          declared: fields as never,
+          authoredBy: 'template',
+          now,
+        });
+        notes.push(`${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. that's leo's info, so it's your call — the draft is below.`);
+      }
+    }
+    if (reading.requestsInfo.includes('records')) notes.push(`${short}'s office asked for records. i don't send records without you; tell me if you want to.`);
+  }
+
+  // Re-evaluate the candidate from confirmed/refuted evidence only.
+  const outcome = await evaluate(db, h, cand.c.id);
+  if (cand.c.state === 'booking_requested' && reading.bookingConfirmed) {
+    await moveTo(db, h, cand.c.id, 'booked');
+    await db.update(careCases).set({ status: 'booked' }).where(eq(careCases.id, caseId));
+    notes.push(`booked: ${short} confirmed leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. i'll keep the details in your record.`);
+    return notes.join('\n');
+  }
+  if (outcome.state && outcome.state !== cand.c.state) {
+    const moved = await moveTo(db, h, cand.c.id, outcome.state);
+    if (moved) notes.push(outcome.line(short, reading.offeredSlot));
+  } else if (outcome.conflict) {
+    notes.push(`${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting it until they clarify.`);
+  }
+  return notes.join('\n') || undefined;
+}
+
+async function moveTo(db: Db, h: string, id: string, to: CandidateState) {
+  const [c] = await db.select({ v: candidates.version }).from(candidates).where(eq(candidates.id, id));
+  const res = await transitionCandidate(db, h, id, to, c?.v);
+  return res.ok;
+}
+
+async function evaluate(db: Db, h: string, candidateId: string) {
+  const rows = await db
+    .select()
+    .from(criterionChecks)
+    .where(and(eq(criterionChecks.householdId, h), eq(criterionChecks.candidateId, candidateId)));
+  const by = new Map(rows.map((x) => [x.checkId, x]));
+  const refuted = MUST.find((id) => by.get(id)?.status === 'refuted');
+  const conflict = MUST.find((id) => by.get(id)?.status === 'conflicting');
+  const allConfirmed = MUST.every((id) => by.get(id)?.status === 'confirmed');
+  const slot = by.get('base.earliest_slot');
+  const slotVal = (slot?.status === 'confirmed' ? slot.value : null) as { days: number | null; waitlistWeeks: number | null } | null;
+  const [cand] = await db.select().from(candidates).where(eq(candidates.id, candidateId));
+  const offered = (cand?.offeredSlots as string[] | undefined)?.[0];
+
+  type Out = { state?: CandidateState; conflict?: string; line: (n: string, s: string | null) => string };
+  // "not taking new patients, but there's a waitlist" is a waitlist, not a dead end.
+  const otherRefuted = MUST.find((id) => id !== 'base.accepting_new' && by.get(id)?.status === 'refuted');
+  if (refuted === 'base.accepting_new' && !otherRefuted && slotVal?.waitlistWeeks) {
+    return { state: 'waitlisted', line: (n: string) => `${n} isn't booking new patients now but has a waitlist of about ${slotVal.waitlistWeeks} weeks. i'll keep them as a backup.` } satisfies Out;
+  }
+  if (refuted) {
+    return { state: 'ineligible', line: (n: string) => `${n} is out: ${REFUTED_TEXT[refuted]}.` } satisfies Out;
+  }
+  if (conflict) return { conflict: LABEL[conflict], line: () => '' } satisfies Out;
+  if (!allConfirmed) return { line: () => '' } satisfies Out;
+  if (slotVal?.waitlistWeeks && !offered) {
+    return { state: 'waitlisted', line: (n: string) => `${n} can see leo but has a waitlist of about ${slotVal.waitlistWeeks} weeks. i'll keep them as a backup.` } satisfies Out;
+  }
+  if (offered || slotVal?.days != null) {
+    return {
+      state: 'slot_offered',
+      line: (n: string, s: string | null) =>
+        `${n} checks out: confirmed by their office that they take new patients, take your plan, see kids leo's age, and do ongoing epilepsy care. earliest new-patient slot: ${s ?? offered ?? `in about ${slotVal?.days} days`}. want me to book it?`,
+    } satisfies Out;
+  }
+  return { state: 'eligible', line: (n: string) => `${n} checks out on the must-haves. waiting on a specific time.` } satisfies Out;
+}
+
+async function followUps(db: Db, h: string, caseId: string, r: HouseholdRecord, now: Date): Promise<string[]> {
+  const lines: string[] = [];
+  const waiting = await db
+    .select({ c: candidates, name: providers.name })
+    .from(candidates)
+    .innerJoin(providers, eq(providers.id, candidates.providerId))
+    .where(and(eq(candidates.caseId, caseId), eq(candidates.state, 'awaiting_reply')));
+  for (const { c, name } of waiting) {
+    if (!c.lastOutboundAt || (c.lastInboundAt && c.lastInboundAt > c.lastOutboundAt)) continue;
+    if (now.getTime() - c.lastOutboundAt.getTime() < FOLLOWUP_AFTER_MS) continue;
+    if (c.followups >= MAX_FOLLOWUPS) {
+      if (await moveTo(db, h, c.id, 'unreachable')) {
+        lines.push(`${shortName(name)} never answered after ${MAX_FOLLOWUPS} follow-ups, so i'm treating that listing as a dead end.`);
+      }
+      continue;
+    }
+    await createDraft(db, h, {
+      caseId,
+      candidateId: c.id,
+      kind: 'followup',
+      recipientProviderId: c.providerId,
+      recipientLabel: name,
+      body: followupText(r),
+      declared: ['need', 'age', 'plan_name'],
+      authoredBy: 'template',
+      now,
+    });
+    await db.update(candidates).set({ followups: c.followups + 1, lastOutboundAt: now }).where(eq(candidates.id, c.id));
+  }
+  await dispatchDue(db, h, now, (tx) => new SimulatedOffice(tx));
+  return lines;
+}
+
+export const shortName = (full: string) => full.split(',')[0].trim().toLowerCase();
+
+const LABEL: Record<string, string> = {
+  'base.accepting_new': 'taking new patients',
+  'base.takes_plan': 'taking your plan',
+  'base.sees_age': "seeing kids leo's age",
+  'base.ongoing_care': 'ongoing epilepsy care',
+};
+const REFUTED_TEXT: Record<string, string> = {
+  'base.accepting_new': "their office says they're not taking new patients",
+  'base.takes_plan': "their office says they don't take your plan",
+  'base.sees_age': "their office says they don't see kids leo's age",
+  'base.ongoing_care': 'their office says they only do evaluations, not ongoing care',
+};
+
+const humanField = (f: string) =>
+  ({ child_name: "leo's name", dob: 'his date of birth', member_id: 'his member id', address: 'your address', guardian_contact: 'your contact info' })[f] ?? f;
