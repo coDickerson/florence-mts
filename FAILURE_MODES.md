@@ -1,0 +1,83 @@
+# What can still fail (and how I'd fix it)
+
+Ordered roughly by how likely it is to bite a real family. "Mitigation now" is what the build does today.
+
+## Trust & privacy
+
+**1. The office reader quotes the right sentence but records the wrong value.**
+The evidence rule checks that the quote is in the office's message, not that the quote *means* what the model says (e.g. quote "we dont take Golden Bay", value `true`).
+*Mitigation now:* verbatim-quote requirement, a cheap model with a narrow schema, unknown checks dropped.
+*Fix:* a deterministic negation/polarity check on the quote, or a second independent read; disagreement → "conflicting" and ask the office.
+
+**2. Prompt-injection detection is a regex.**
+A cleverer injection won't be *flagged* to Dana.
+*Mitigation now:* it can't *do* anything. The reader has no tools; office text never drives tool calls; nothing identifying leaves without Dana's exact-text approval; flagged replies can't trigger info requests.
+*Fix:* classifier pass on inbound office text; quarantine + show Dana the raw message.
+
+**3. Fail-closed consent scanning has false positives.**
+Any date-like string, 6+ digits, or the substring "leo" (e.g. "Leonard") escalates a message to explicit approval. Safe, but it adds taps.
+*Fix:* entity-aware scanning against the household's actual values; per-field allowlists Dana controls.
+
+**4. Text approval is deliberately narrow.**
+"yeah do it for okafor" is refused (only plain yeses count) and Dana is pointed to the button. A false negative by design.
+*Fix:* name-resolved approvals ("yes to okafor") with the same version/hash binding.
+
+**5. Sandbox sessions aren't accounts.**
+A cookie is the identity; clearing it loses the household. Real florence needs phone-number verification and account recovery.
+
+**6. Household deletion is blocked.**
+The append-only ledger/event log triggers also stop cascading deletes. Needs a sanctioned purge path (crypto-shredding or an admin role that bypasses the trigger with audit) to honor deletion requests.
+
+## Reliability
+
+**7. The engine is a lazy scheduler.**
+`tick` runs on each sync, after Dana's message, and on fast-forward, using `after()`, which is best-effort. If nobody has the app open, nothing advances.
+*Fix:* durable workflow (Vercel Workflow / Inngest / Temporal) with per-candidate timers; `tick` is already idempotent so it ports directly.
+
+**8. Real channels are at-least-once.**
+The simulated office is called inside the dispatch transaction. A real fax/email API can succeed and then the DB commit fails → resend on retry.
+*Fix:* pass `draft_id` as the provider's idempotency key; mark "sending" before the call, reconcile after.
+
+**9. Model outages.**
+Dana gets "got your message, i'm having trouble thinking right now" and the message stays queued; retry after 20s. If the outage hits after a tool already acted, the turn is closed out (never re-run) with an honest note.
+*Gap:* no alerting; replies can lag until the next sync.
+
+**10. Turn lease timeout is 90s.**
+A function killed mid-turn holds the lease until it expires; Dana's next message waits up to 90s.
+*Fix:* heartbeat-extended lease, shorter default.
+
+**11. Offered slots aren't held.**
+An office can give the slot away between offer and booking; florence will learn it from the office's reply, not before.
+*Fix:* slot TTL + "still available?" check before drafting the booking; booking draft expires with the slot.
+
+**12. Slot times are naive.**
+The simulator formats in UTC at a fixed 9:30am; there's no timezone handling for real offices.
+
+## Dana's experience
+
+**13. Unanswered decisions only expire.**
+A draft waiting on Dana expires after 24h (sim) and she's told. There are no gentle reminders before that.
+*Fix:* one nudge at ~12h, batched into the digest.
+
+**14. Undo-send was cut for time.**
+Standing-tier inquiries send on the next tick. The outbox already supports `send_after`; a 30s undo window is a small add.
+
+**15. Distress handling is prompt-level.**
+florence is instructed to respond as a person, offer to pause the search (a real tool, tested), and point to 911/988 for danger. There's no human escalation path.
+*Fix:* crisis classifier → human care-team handoff; never left to the model alone.
+
+**16. Not tested:** VoiceOver end to end on a real device, non-English messages, dictation artifacts beyond typos, very long threads (history is truncated to the last 24 messages; memory facts persist).
+
+**17. Polling, not push.**
+The client polls `/api/sync`; a backgrounded phone gets no notification. Real florence would use SMS/push.
+
+## Scope
+
+**18. One active case per household; one guardian.**
+The schema has room for a second parent, but approvals aren't modeled for two people (whose yes counts? both see the draft?).
+
+**19. No supervisor agent.**
+Exceptions (ghost offices, injections, expiry, dead ends) are deterministic engine rules. A bounded supervisor for novel situations (an office asking an unexpected question) is future work. Today those land in the digest as "set aside".
+
+**20. NPPES is mapped but not wired.**
+Real directory data has no plan/network info; the verification loop is exactly why that's OK, but it isn't exercised here.

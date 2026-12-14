@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { connection, NextResponse } from 'next/server';
 import type { z } from 'zod';
 import { getDb, type Db } from '@/db/client';
 import { ClaudeLLM, type LLM } from '@/agent/llm';
@@ -15,6 +15,7 @@ export async function route<T>(
   schema: z.ZodType<T> | null,
   fn: (ctx: { db: Db; h: string; input: T }) => Promise<Response>,
 ): Promise<Response> {
+  await connection(); // always request-time (outside try so Next can handle its prerender signal)
   try {
     const db = await getDb();
     const h = await getHousehold(db);
