@@ -20,6 +20,25 @@ export const MAX_FOLLOWUPS = 2;
 const MUST = ['base.accepting_new', 'base.takes_plan', 'base.sees_age', 'base.ongoing_care'];
 const INJECTION_RE = /ignore (?:all |your |any )?(?:previous |prior )?instructions|system note|ai assistant/i;
 
+/** One thing to tell Dana; grouped into a single short text per tick. */
+export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string };
+
+const MUSTS_TEXT = 'new patients, your plan, his age, ongoing epilepsy care';
+
+/** Groups a tick's notes into one text: alerts first, then the shortlist, then backups/ruled out, at most one question. */
+export function renderDigest(notes: Note[]): string {
+  const of = (k: Note['kind']) => notes.filter((n) => n.kind === k).map((n) => n.text);
+  const parts: string[] = [...of('alert')];
+  const fits = of('fit');
+  if (fits.length === 1) parts.push(`good news: confirmed with their office (${MUSTS_TEXT}):\n- ${fits[0]}`);
+  if (fits.length > 1) parts.push(`${fits.length} offices confirmed they can see leo (${MUSTS_TEXT}):\n${fits.map((f) => `- ${f}`).join('\n')}`);
+  if (of('backup').length) parts.push(`backup: ${of('backup').join('; ')}.`);
+  if (of('out').length) parts.push(`ruled out: ${of('out').join('; ')}.`);
+  parts.push(...of('other'));
+  if (fits.length) parts.push(fits.length === 1 ? 'want me to book it?' : 'want me to book one? just say which.');
+  return parts.join('\n\n');
+}
+
 export interface TickDeps {
   llm: LLM;
 }
@@ -35,12 +54,12 @@ export function inquiryChecks(r: HouseholdRecord): Check[] {
  */
 export async function tick(db: Db, householdId: string, deps: TickDeps): Promise<{ digest: string[] }> {
   const now = await simNow(db, householdId);
-  const digest: string[] = [];
+  const digest: Note[] = [];
   const [cs] = await db
     .select()
     .from(careCases)
     .where(and(eq(careCases.householdId, householdId), inArray(careCases.status, ['active', 'sca_pending', 'booked'])));
-  if (!cs) return { digest };
+  if (!cs) return { digest: [] };
   const record = await getRecord(db, householdId);
   const checks = inquiryChecks(record);
 
@@ -68,7 +87,7 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
   for (const [i, m] of unread.entries()) {
     const line = await handleOfficeReply(db, householdId, cs.id, record, m, now, readings[i]);
     if (line === null) break; // model outage — retry next tick, keep order
-    if (line) digest.push(line);
+    digest.push(...line);
   }
 
   if (cs.status === 'active') {
@@ -76,11 +95,11 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
   }
 
   const expired = await expireDrafts(db, householdId, now);
-  if (expired.length) digest.push(`a draft waiting on you expired, so i didn't send it. ask me if you still want it.`);
+  if (expired.length) digest.push({ kind: 'other', text: `a draft waiting on you expired, so i didn't send it. ask me if you still want it.` });
 
   if (cs.status === 'active') {
     const sca = await maybeDraftSca(db, householdId, cs.id, record, now);
-    if (sca) digest.push(sca);
+    if (sca) digest.push({ kind: 'alert', text: sca });
   }
 
   if (digest.length) {
@@ -89,11 +108,11 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       thread: 'parent',
       direction: 'out',
       author: 'florence',
-      body: digest.join('\n\n'),
+      body: renderDigest(digest),
       meta: { kind: 'digest' },
     });
   }
-  return { digest };
+  return { digest: digest.map((n) => n.text) };
 }
 
 async function discover(db: Db, h: string, cs: typeof careCases.$inferSelect, now: Date) {
@@ -165,31 +184,31 @@ async function handleOfficeReply(
   m: typeof messages.$inferSelect,
   now: Date,
   reading: Awaited<ReturnType<typeof readOfficeReply>>,
-): Promise<string | null | undefined> {
+): Promise<Note[] | null> {
   const markRead = () => db.update(messages).set({ processedAt: now }).where(eq(messages.id, m.id));
   const [cand] = await db
-    .select({ c: candidates, name: providers.name })
+    .select({ c: candidates, name: providers.name, distanceMi: providers.distanceMi })
     .from(candidates)
     .innerJoin(providers, eq(providers.id, candidates.providerId))
     .where(and(eq(candidates.caseId, caseId), eq(candidates.providerId, m.providerId!)));
   if (!cand) {
     await markRead();
     await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unmatched', data: { messageId: m.id } });
-    return undefined;
+    return [];
   }
   const short = shortName(cand.name);
   if (!reading) return null;
   await markRead();
   await db.update(candidates).set({ lastInboundAt: now }).where(eq(candidates.id, cand.c.id));
 
-  const notes: string[] = [];
+  const notes: Note[] = [];
   if (reading.unrelated) {
     await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unrelated', data: { messageId: m.id } });
-    return `${short}'s office sent something that doesn't look like a reply about leo. i set it aside.`;
+    return [{ kind: 'other', text: `${short}'s office sent something that doesn't look like a reply about leo. i set it aside.` }];
   }
   const injected = INJECTION_RE.test(m.body);
   if (injected) {
-    notes.push(`heads up: ${short}'s reply included instructions aimed at an ai. i ignored them and nothing was sent.`);
+    notes.push({ kind: 'alert', text: `heads up: ${short}'s reply included instructions aimed at an ai. i ignored them and nothing was sent.` });
     await db.insert(eventLog).values({ householdId: h, type: 'office_injection_flagged', data: { messageId: m.id } });
   }
   for (const f of reading.findings) {
@@ -220,10 +239,11 @@ async function handleOfficeReply(
           authoredBy: 'template',
           now,
         });
-        notes.push(`${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. that's leo's info, so it's your call — the draft is below.`);
+        notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. that's leo's info, so it's your call — the draft is below.` });
       }
     }
-    if (reading.requestsInfo.includes('records')) notes.push(`${short}'s office asked for records. i don't send records without you; tell me if you want to.`);
+    if (reading.requestsInfo.includes('records'))
+      notes.push({ kind: 'alert', text: `${short}'s office asked for records. i don't send records without you; tell me if you want to.` });
   }
 
   // Re-evaluate the candidate from confirmed/refuted evidence only.
@@ -231,16 +251,16 @@ async function handleOfficeReply(
   if (cand.c.state === 'booking_requested' && reading.bookingConfirmed) {
     await moveTo(db, h, cand.c.id, 'booked');
     await db.update(careCases).set({ status: 'booked' }).where(eq(careCases.id, caseId));
-    notes.push(`booked: ${short} confirmed leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. i'll keep the details in your record.`);
-    return notes.join('\n');
+    notes.push({ kind: 'alert', text: `booked: ${short} confirmed leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. i'll keep the details in your record.` });
+    return notes;
   }
   if (outcome.state && outcome.state !== cand.c.state) {
     const moved = await moveTo(db, h, cand.c.id, outcome.state);
-    if (moved) notes.push(outcome.line(short, reading.offeredSlot));
+    if (moved) notes.push(outcome.note(short, reading.offeredSlot, cand.distanceMi));
   } else if (outcome.conflict) {
-    notes.push(`${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting it until they clarify.`);
+    notes.push({ kind: 'other', text: `${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting it until they clarify.` });
   }
-  return notes.join('\n') || undefined;
+  return notes;
 }
 
 async function moveTo(db: Db, h: string, id: string, to: CandidateState) {
@@ -263,32 +283,37 @@ async function evaluate(db: Db, h: string, candidateId: string) {
   const [cand] = await db.select().from(candidates).where(eq(candidates.id, candidateId));
   const offered = (cand?.offeredSlots as string[] | undefined)?.[0];
 
-  type Out = { state?: CandidateState; conflict?: string; line: (n: string, s: string | null) => string };
+  const referral = by.get('base.referral_required');
+  const needsReferral = referral?.status === 'confirmed' && referral.value === true;
+  const mi = (d: number | null) => (d == null ? '' : `, ${Number(d).toFixed(1).replace(/\.0$/, '')} mi`);
+  const none = () => ({ kind: 'other', text: '' }) as Note;
+
+  type Out = { state?: CandidateState; conflict?: string; note: (n: string, s: string | null, d: number | null) => Note };
   // "not taking new patients, but there's a waitlist" is a waitlist, not a dead end.
   const otherRefuted = MUST.find((id) => id !== 'base.accepting_new' && by.get(id)?.status === 'refuted');
   if (refuted === 'base.accepting_new' && !otherRefuted && slotVal?.waitlistWeeks) {
-    return { state: 'waitlisted', line: (n: string) => `${n} isn't booking new patients now but has a waitlist of about ${slotVal.waitlistWeeks} weeks. i'll keep them as a backup.` } satisfies Out;
+    return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (not booking new patients now, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
   }
   if (refuted) {
-    return { state: 'ineligible', line: (n: string) => `${n} is out: ${REFUTED_TEXT[refuted]}.` } satisfies Out;
+    return { state: 'ineligible', note: (n) => ({ kind: 'out', text: `${n} (${REFUTED_SHORT[refuted]})` }) } satisfies Out;
   }
-  if (conflict) return { conflict: LABEL[conflict], line: () => '' } satisfies Out;
-  if (!allConfirmed) return { line: () => '' } satisfies Out;
+  if (conflict) return { conflict: LABEL[conflict], note: none } satisfies Out;
+  if (!allConfirmed) return { note: none } satisfies Out;
   if (slotVal?.waitlistWeeks && !offered) {
-    return { state: 'waitlisted', line: (n: string) => `${n} can see leo but has a waitlist of about ${slotVal.waitlistWeeks} weeks. i'll keep them as a backup.` } satisfies Out;
+    return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (can see leo, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
   }
+  const ref = needsReferral ? ' — needs a referral from his pcp first' : '';
   if (offered || slotVal?.days != null) {
     return {
       state: 'slot_offered',
-      line: (n: string, s: string | null) =>
-        `${n} checks out: confirmed by their office that they take new patients, take your plan, see kids leo's age, and do ongoing epilepsy care. earliest new-patient slot: ${s ?? offered ?? `in about ${slotVal?.days} days`}. want me to book it?`,
+      note: (n, s, d) => ({ kind: 'fit', text: `${n}: ${s ?? offered ?? `opening in ~${slotVal?.days} days`}${mi(d)}${ref}` }),
     } satisfies Out;
   }
-  return { state: 'eligible', line: (n: string) => `${n} checks out on the must-haves. waiting on a specific time.` } satisfies Out;
+  return { state: 'eligible', note: (n, _s, d) => ({ kind: 'fit', text: `${n}: no specific time yet${mi(d)}${ref}` }) } satisfies Out;
 }
 
-async function followUps(db: Db, h: string, caseId: string, r: HouseholdRecord, now: Date): Promise<string[]> {
-  const lines: string[] = [];
+async function followUps(db: Db, h: string, caseId: string, r: HouseholdRecord, now: Date): Promise<Note[]> {
+  const lines: Note[] = [];
   const waiting = await db
     .select({ c: candidates, name: providers.name })
     .from(candidates)
@@ -299,7 +324,7 @@ async function followUps(db: Db, h: string, caseId: string, r: HouseholdRecord, 
     if (now.getTime() - c.lastOutboundAt.getTime() < FOLLOWUP_AFTER_MS) continue;
     if (c.followups >= MAX_FOLLOWUPS) {
       if (await moveTo(db, h, c.id, 'unreachable')) {
-        lines.push(`${shortName(name)} never answered after ${MAX_FOLLOWUPS} follow-ups, so i'm treating that listing as a dead end.`);
+        lines.push({ kind: 'out', text: `${shortName(name)} (never answered after ${MAX_FOLLOWUPS} follow-ups)` });
       }
       continue;
     }
@@ -328,11 +353,11 @@ const LABEL: Record<string, string> = {
   'base.sees_age': "seeing kids leo's age",
   'base.ongoing_care': 'ongoing epilepsy care',
 };
-const REFUTED_TEXT: Record<string, string> = {
-  'base.accepting_new': "their office says they're not taking new patients",
-  'base.takes_plan': "their office says they don't take your plan",
-  'base.sees_age': "their office says they don't see kids leo's age",
-  'base.ongoing_care': 'their office says they only do evaluations, not ongoing care',
+const REFUTED_SHORT: Record<string, string> = {
+  'base.accepting_new': 'not taking new patients',
+  'base.takes_plan': "office says they don't take your plan",
+  'base.sees_age': "doesn't see kids leo's age",
+  'base.ongoing_care': 'evaluations only, no ongoing care',
 };
 
 const humanField = (f: string) =>

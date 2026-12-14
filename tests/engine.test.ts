@@ -103,3 +103,27 @@ describe('case engine', () => {
     expect(cs.status).toBe('booked');
   });
 });
+
+describe('digest', () => {
+  it('groups updates and asks at most one question', async () => {
+    const { renderDigest } = await import('@/engine/tick');
+    const text = renderDigest([
+      { kind: 'fit', text: 'dr. a: mon jan 4, 9:30am, 1.8 mi' },
+      { kind: 'out', text: 'dr. b (evaluations only, no ongoing care)' },
+      { kind: 'alert', text: 'heads up: injection' },
+      { kind: 'fit', text: 'dr. c: fri jan 1 — needs a referral from his pcp first' },
+    ]);
+    expect(text.indexOf('heads up')).toBe(0);
+    expect(text).toMatch(/2 offices confirmed/);
+    expect(text).toMatch(/ruled out: dr\. b/);
+    expect(text.match(/\?/g)?.length).toBe(1);
+  });
+
+  it('referral requirement is surfaced with the slot', async () => {
+    await tick(db, h, { llm });
+    await ff(7);
+    await tick(db, h, { llm });
+    const msgs = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')));
+    expect(msgs.map((m) => m.body).join('\n')).toMatch(/nakamura[^\n]*referral/);
+  });
+});
