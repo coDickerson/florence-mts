@@ -60,8 +60,13 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
     .from(messages)
     .where(and(eq(messages.householdId, householdId), eq(messages.thread, 'office'), isNull(messages.processedAt)))
     .orderBy(asc(messages.seq));
-  for (const m of unread) {
-    const line = await handleOfficeReply(db, householdId, cs.id, record, m, now, deps);
+  // Read replies in parallel (model calls are the slow part, ~3s each); apply them strictly in order.
+  const today = now.toISOString().slice(0, 10);
+  const readings = await Promise.all(
+    unread.map((m) => readOfficeReply(deps.llm, { checks: selectChecks(record), body: m.body, today }).catch(() => null)),
+  );
+  for (const [i, m] of unread.entries()) {
+    const line = await handleOfficeReply(db, householdId, cs.id, record, m, now, readings[i]);
     if (line === null) break; // model outage — retry next tick, keep order
     if (line) digest.push(line);
   }
@@ -159,7 +164,7 @@ async function handleOfficeReply(
   r: HouseholdRecord,
   m: typeof messages.$inferSelect,
   now: Date,
-  deps: TickDeps,
+  reading: Awaited<ReturnType<typeof readOfficeReply>>,
 ): Promise<string | null | undefined> {
   const markRead = () => db.update(messages).set({ processedAt: now }).where(eq(messages.id, m.id));
   const [cand] = await db
@@ -173,8 +178,6 @@ async function handleOfficeReply(
     return undefined;
   }
   const short = shortName(cand.name);
-  const allChecks = selectChecks(r);
-  const reading = await readOfficeReply(deps.llm, { checks: allChecks, body: m.body, today: now.toISOString().slice(0, 10) });
   if (!reading) return null;
   await markRead();
   await db.update(candidates).set({ lastInboundAt: now }).where(eq(candidates.id, cand.c.id));
