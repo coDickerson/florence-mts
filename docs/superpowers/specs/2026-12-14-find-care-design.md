@@ -126,13 +126,15 @@ All timestamps `timestamptz` UTC; all tables carry `household_id` and every quer
 
 **Candidate states:** `discovered → inquiring → awaiting_reply → (eligible | ineligible | waitlisted | unreachable) → slot_offered → booking_requested → booked`; any → `dropped`. Transitions validated in one function (`SELECT … FOR UPDATE` + version bump) and enum CHECK constraints in DB.
 
+**Check packs (extensibility — new expertise = new file, no engine change).** Each criterion is a declarative check: `{ id, appliesWhen(record), ask (office-facing wording), disclosure (fields the ask reveals → drives consent tier), answer (zod schema), importance: must|preferred }`. Packs are selected from the child's record: **base** (accepting new patients, plan, age, referral required, wait), **epilepsy** (EEG with sedation, follows seizure action plan, after-hours line), **autism** (sensory-friendly space, longer first visit, nonverbal experience — discloses autism → explicit tier automatically). A future team adds e.g. a mobility pack (accessible exam table, Hoyer lift) and engine, consent and evidence rules apply unchanged.
+
 **Criteria checked per candidate:** accepting new patients; accepts Leo's plan; sees age 7; treats epilepsy (+ autism-experienced); ongoing-management vs eval-only; referral required; earliest new-patient availability / waitlist length; distance; accommodations (sensory-friendly, EEG sedation). Must-haves vs preferences come from the case.
 
 **Evidence rule:** a criterion becomes `confirmed`/`refuted` only with an `evidence_quote` that is a verbatim substring of the referenced office message (checked in code). Directory data is at most `claimed`.
 
 ## 8. Agent
 
-**Hybrid (user decision, 14:20): "predictable where it can be, agentic where it has to be."** Proposed three layers (pending user confirmation):
+**Hybrid (user decision, 14:20): "predictable where it can be, agentic where it has to be."** Three layers (confirmed 14:26):
 1. **Conversation agent** (Dana-facing): open-ended tool use; interprets her, answers, starts/adjusts the case, reports status.
 2. **Case engine** (deterministic backend): per-candidate state machines running **in parallel** — contact, wait, follow up, give up, expire approvals — for minutes to hours without asking Dana. A pending approval blocks only its own candidate; everything else proceeds. Multiple approvals can be pending at once; updates to Dana are batched.
 3. **Case supervisor** (bounded agent): woken by the engine on exceptions (unexpected reply, new lead, dead end) or periodic review; may add candidates, re-plan, draft, or propose widening criteria to Dana — same tools, same policy layer.
@@ -197,8 +199,11 @@ Repo with README (architecture, decisions — tiered consent first), this design
 
 ## 14. Open decisions
 
-- **Deepgram voice notes** (stretch, user to decide): see conversation.
-- Stretch order after core: `.ics` download → single-case-agreement draft from verification log → voice notes.
+**Core additions (user decision, 14:30):**
+- **Single-case-agreement request:** when no in-network candidate satisfies must-haves, florence drafts a request to the plan from the verification log (every office contacted, date, outcome, evidence quote) asking to cover a named out-of-network provider at in-network rates. Explicit tier; Dana approves before it goes to the (simulated) plan.
+- **Check packs** (§7).
+
+**Stretch order after core:** (1) intake-form prefill after booking — fields filled from memory with provenance, gaps asked in one text, whole form approved before send; (2) `.ics` download; (3) Deepgram voice notes (STT only, low-confidence names/dates/numbers confirmed before use) — only if core done by ~17:15.
 
 ## 14b. Calls made after builder review (Claude's calls — user to check)
 
