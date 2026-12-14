@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { and, eq, lt, lte } from 'drizzle-orm';
 import type { Db } from '@/db/client';
-import { approvals, candidates, drafts, eventLog, ledgerEntries, outbox } from '@/db/schema';
+import { approvals, candidates, careCases, drafts, eventLog, ledgerEntries, outbox } from '@/db/schema';
 import type { OfficeChannel } from '@/adapters/office/types';
 import { computeTier } from './consent';
 import { getRecord } from './memory';
@@ -28,10 +28,10 @@ export interface CreateDraftInput {
   kind: DraftKind;
   recipientProviderId?: string | null;
   recipientLabel: string;
-  /** Code decides this (provider is on the case / plan for SCA); never the model. */
-  recipientAllowed: boolean;
   body: string;
   declared: DisclosureField[];
+  /** Only 'template' text (built by code from check packs) can use standing permission. */
+  authoredBy: 'template' | 'model';
   now: Date;
 }
 
@@ -43,11 +43,13 @@ export interface CreateDraftInput {
  */
 export async function createDraft(db: Db, householdId: string, input: CreateDraftInput): Promise<Draft> {
   const record = await getRecord(db, householdId);
+  const recipientAllowed = await isRecipientAllowed(db, householdId, input);
   const { tier, reasons, detected } = computeTier({
     body: input.body,
     kind: input.kind,
-    recipientAllowed: input.recipientAllowed,
+    recipientAllowed,
     declared: input.declared,
+    authoredBy: input.authoredBy,
     record,
   });
 
@@ -93,6 +95,42 @@ export async function createDraft(db: Db, householdId: string, input: CreateDraf
   });
 }
 
+/**
+ * Recipient policy, decided from the database (never from the caller or the model):
+ * the case and candidate must belong to this household, and the recipient must be a provider
+ * that is a candidate on this case. SCA requests go to the household's plan (no provider id).
+ */
+async function isRecipientAllowed(db: Db, householdId: string, input: CreateDraftInput): Promise<boolean> {
+  const [c] = await db
+    .select({ id: careCases.id })
+    .from(careCases)
+    .where(and(eq(careCases.id, input.caseId), eq(careCases.householdId, householdId)));
+  if (!c) return false;
+  if (input.candidateId) {
+    const [cand] = await db
+      .select({ providerId: candidates.providerId })
+      .from(candidates)
+      .where(
+        and(eq(candidates.id, input.candidateId), eq(candidates.householdId, householdId), eq(candidates.caseId, c.id)),
+      );
+    if (!cand) return false;
+    if (input.recipientProviderId && cand.providerId !== input.recipientProviderId) return false;
+  }
+  if (input.kind === 'sca') return !input.recipientProviderId;
+  if (!input.recipientProviderId) return false;
+  const [onCase] = await db
+    .select({ id: candidates.id })
+    .from(candidates)
+    .where(
+      and(
+        eq(candidates.householdId, householdId),
+        eq(candidates.caseId, c.id),
+        eq(candidates.providerId, input.recipientProviderId),
+      ),
+    );
+  return !!onCase;
+}
+
 /** Dana (or florence on her instruction) changes the text. New version; approvals of older versions are void. */
 export async function editDraft(
   db: Db,
@@ -116,7 +154,7 @@ export async function editDraft(
       body,
       kind: d.kind as DraftKind,
       recipientAllowed: true,
-      declared: [],
+      declared: (d.disclosed as DisclosureField[]) ?? [], // never shrink what was declared
       record,
     });
     const [updated] = await tx
@@ -253,10 +291,13 @@ export async function dispatchDue(
       const [row] = await tx
         .select()
         .from(outbox)
-        .where(and(eq(outbox.id, id), eq(outbox.status, 'queued')))
+        .where(and(eq(outbox.id, id), eq(outbox.householdId, householdId), eq(outbox.status, 'queued')))
         .for('update', { skipLocked: true });
       if (!row) return false; // someone else got it
-      const [d] = await tx.select().from(drafts).where(eq(drafts.id, row.draftId));
+      const [d] = await tx
+        .select()
+        .from(drafts)
+        .where(and(eq(drafts.id, row.draftId), eq(drafts.householdId, householdId)));
       if (!d || d.status !== 'approved') {
         await tx.update(outbox).set({ status: 'cancelled' }).where(eq(outbox.id, id));
         return false;
@@ -283,7 +324,10 @@ export async function dispatchDue(
         sentAt: now,
       });
       if (d.candidateId) {
-        await tx.update(candidates).set({ lastOutboundAt: now, updatedAt: now }).where(eq(candidates.id, d.candidateId));
+        await tx
+          .update(candidates)
+          .set({ lastOutboundAt: now, updatedAt: now })
+          .where(and(eq(candidates.id, d.candidateId), eq(candidates.householdId, householdId)));
       }
       return true;
     });

@@ -80,7 +80,6 @@ export default function Home() {
   const onQuick = (m: MsgView, a: QuickAction) => {
     setUsedQuick((s) => new Set(s).add(m.seq));
     if (a.type === 'reply') enqueueMessage(a.text);
-    else if (a.type === 'approve') enqueueAction({ op: 'approve', draftId: a.draftId, version: a.version, bodyHash: a.bodyHash });
     else enqueueAction({ op: 'reject', draftId: a.draftId });
   };
   const clearNotice = (id: string) =>

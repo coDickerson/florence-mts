@@ -32,7 +32,7 @@ export async function recordFinding(
       ? await tx
           .select()
           .from(criterionChecks)
-          .where(and(eq(criterionChecks.candidateId, f.candidateId), eq(criterionChecks.checkId, f.checkId)))
+          .where(and(eq(criterionChecks.householdId, householdId), eq(criterionChecks.candidateId, f.candidateId), eq(criterionChecks.checkId, f.checkId)))
       : [];
     const current = (existing?.status ?? 'unknown') as CriterionStatus;
 
@@ -93,6 +93,11 @@ export async function setClaimed(
   value: unknown,
 ): Promise<void> {
   await db.transaction(async (tx) => {
+    const [owned] = await tx
+      .select({ id: candidates.id })
+      .from(candidates)
+      .where(and(eq(candidates.id, candidateId), eq(candidates.householdId, householdId)));
+    if (!owned) throw new Error('candidate not found');
     const [existing] = await tx
       .select()
       .from(criterionChecks)

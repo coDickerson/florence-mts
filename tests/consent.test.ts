@@ -46,8 +46,9 @@ describe('computeTier', () => {
     expect(r.reasons.join(' ')).toMatch(/name/);
   });
 
-  it('name match is word-bounded', () => {
-    expect(tier('We offer Leonine care and a pleasant lobby').tier).toBe('standing');
+  it('name inside another word fails closed (escalates) by design', () => {
+    // Accepted false positive: costs Dana one extra approval, never leaks.
+    expect(tier('We offer Leonine care and a pleasant lobby').tier).toBe('explicit');
   });
 
   it('body containing member id (any case, spaces/dashes stripped) -> explicit', () => {
@@ -118,5 +119,15 @@ describe('computeTier', () => {
 
   it('no standing_inquiries grant -> explicit', () => {
     expect(tier('Do you take new patients?', { record: record({ grants: [] }) }).tier).toBe('explicit');
+  });
+
+  describe('fail-closed evasions', () => {
+    const tier = (body: string) =>
+      computeTier({ body, kind: 'inquiry', recipientAllowed: true, declared: [], record: record() }).tier;
+    it('spaced-out name escalates', () => expect(tier('patient is L e o, age 7')).toBe('explicit'));
+    it('other date order escalates', () => expect(tier('born 14.03.2019')).toBe('explicit'));
+    it('long digit run escalates', () => expect(tier('id 4417 0923 thanks')).toBe('explicit'));
+    it('age and plan stay standing', () =>
+      expect(tier('do you see 7 year olds with epilepsy on Golden Bay Health Plan (Medi-Cal) in Oakland?')).toBe('standing'));
   });
 });

@@ -44,9 +44,9 @@ const base = (over: Partial<CreateDraftInput> = {}): CreateDraftInput => ({
   kind: 'inquiry',
   recipientProviderId: providerId,
   recipientLabel: 'Dr. Okafor',
-  recipientAllowed: true,
   body: 'Hi, florence here for a family. Are you taking new pediatric neurology patients (age 7, epilepsy) on Golden Bay Health Plan (Medi-Cal)?',
   declared: ['need', 'age', 'plan_name'],
+  authoredBy: 'template',
   now,
   ...over,
 });
@@ -67,8 +67,23 @@ describe('drafts, approvals, outbox', () => {
     expect(await db.select().from(outbox).where(eq(outbox.draftId, d.id))).toHaveLength(0);
   });
 
+  it('model-written text never uses standing permission', async () => {
+    const d = await createDraft(db, h, base({ authoredBy: 'model' }));
+    expect(d.tier).toBe('explicit');
+  });
+
   it('forbidden recipient throws', async () => {
-    await expect(createDraft(db, h, base({ recipientAllowed: false }))).rejects.toBeInstanceOf(PolicyError);
+    const [marsh] = await db
+      .select({ id: providers.id })
+      .from(providers)
+      .where(and(eq(providers.householdId, h), eq(providers.externalId, 'p-marsh')));
+    // provider exists but is not a candidate on this case
+    await expect(
+      createDraft(db, h, base({ candidateId: null, recipientProviderId: marsh.id })),
+    ).rejects.toBeInstanceOf(PolicyError);
+    // another household's case
+    const h2 = await seedHousehold(db, { sessionTokenHash: 'x2' });
+    await expect(createDraft(db, h2, base())).rejects.toBeInstanceOf(PolicyError);
   });
 
   it('double approve is idempotent', async () => {

@@ -22,8 +22,11 @@ export interface PostMessageRes {
   seq: number;
 }
 
+/**
+ * Quick replies never approve anything: approval only happens on a DraftCard that shows the exact text,
+ * recipient and what it shares (approve is bound to that card's version + bodyHash).
+ */
 export type QuickAction =
-  | { type: 'approve'; draftId: string; version: number; bodyHash: string }
   | { type: 'reject'; draftId: string }
   | { type: 'reply'; text: string };
 

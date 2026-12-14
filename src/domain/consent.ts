@@ -64,12 +64,23 @@ function scan(body: string, r: HouseholdRecord): DisclosureField[] {
   );
   add('dx:autism', /(?<![\p{L}\p{N}])(autism|autistic|asd)(?![\p{L}\p{N}])/iu.test(body));
   add('meds', r.meds.some((m) => m && wordRe(m).test(body)));
+
+  // Fail closed: literal matching can be evaded (spacing, punctuation, other date orders), so
+  // anything that merely *looks* identifying escalates to Dana instead of slipping through.
+  const compact = alnum(body);
+  add('child_name', r.child.name.length >= 3 && compact.includes(alnum(r.child.name)));
+  add('dob', /\b\d{1,4}\s*[\/.-]\s*\d{1,2}\s*[\/.-]\s*\d{2,4}\b/.test(body));
+  add('dob', new RegExp(`(?:${MONTHS.flat().join('|')})\\.?\\s+\\d{1,2}\\b`, 'i').test(body));
+  add('member_id', /\d[\d\s-]{4,}\d/.test(body.replace(/\b\d{1,2}(?:\s*-\s*\d{1,2})?\b/g, '')));
+  add('records', /\b(?:attached|attachment|records?|chart|eeg results|mri)\b/i.test(body));
   return found;
 }
 
 export function computeTier(i: {
   body: string;
   kind: DraftKind;
+  /** 'template' = text built by code from check packs. Model-written text never goes out unapproved. */
+  authoredBy?: 'template' | 'model';
   recipientAllowed: boolean;
   declared: DisclosureField[];
   record: HouseholdRecord;
@@ -84,6 +95,9 @@ export function computeTier(i: {
   const reasons: string[] = [];
   if ((ALWAYS_EXPLICIT as readonly DraftKind[]).includes(i.kind)) {
     reasons.push(`a ${i.kind} message always needs your approval`);
+  }
+  if (i.authoredBy === 'model') {
+    reasons.push('written by florence, so you see it first');
   }
   if (!i.record.grants.includes('standing_inquiries')) {
     reasons.push('standing permission is off');
