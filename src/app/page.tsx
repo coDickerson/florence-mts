@@ -90,19 +90,24 @@ export default function Home() {
     });
 
   return (
-    <div className="mx-auto flex h-dvh w-full max-w-[30rem] flex-col border-x border-line bg-canvas">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h1 className="text-[1.25rem] font-semibold">florence</h1>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn" onClick={() => setSheet('case')}>
-            search status
-          </button>
-          <button type="button" className="btn" onClick={() => setSheet('ledger')}>
-            sent in your name
-          </button>
+    <div className="mx-auto flex h-dvh w-full max-w-[30rem] flex-col bg-canvas sm:border-x sm:border-line">
+      <header className="sticky top-0 z-10 grid grid-cols-[1fr_auto_1fr] items-center border-b border-line bg-bar px-1 pb-1.5 pt-2 backdrop-blur-xl">
+        <button type="button" className="ios-link justify-self-start" onClick={() => setSheet('case')}>
+          <span aria-hidden="true">‹ </span>Search
+        </button>
+        <div className="flex flex-col items-center">
+          <span className="avatar" aria-hidden="true">
+            f
+          </span>
+          <h1 className="mt-1 text-[0.75rem] font-normal text-ink">
+            florence<span aria-hidden="true" className="text-muted"> ›</span>
+          </h1>
         </div>
+        <button type="button" className="ios-link justify-self-end" onClick={() => setSheet('ledger')}>
+          Sent<span className="sr-only"> in your name</span>
+        </button>
         {sync.reconnecting && (
-          <div role="status" className="w-full">
+          <div role="status" className="col-span-3 mt-1 text-center">
             <StatusPill tone="warn">reconnecting…</StatusPill>
           </div>
         )}
@@ -135,15 +140,15 @@ export default function Home() {
         />
       </main>
 
-      <footer className="border-t border-line bg-surface px-3 py-2">
+      <footer className="bg-canvas px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5">
         {!online && (
           <p role="status" className="mb-2 text-[0.875rem] text-warn">
             offline — will send when you&apos;re back
           </p>
         )}
         <Composer onSend={send} />
-        <p className="mt-2 text-center">
-          <button type="button" className="min-h-[2.75rem] px-3 text-[0.8125rem] text-muted underline" onClick={() => setSheet('demo')}>
+        <p className="mt-1 text-center">
+          <button type="button" className="min-h-[2.75rem] px-3 text-[0.75rem] text-muted underline" onClick={() => setSheet('demo')}>
             demo controls
           </button>
         </p>

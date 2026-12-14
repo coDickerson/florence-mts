@@ -18,3 +18,4 @@ coverage/
 next-env.d.ts
 *.tsbuildinfo
 .pglite/
+.playwright-mcp/

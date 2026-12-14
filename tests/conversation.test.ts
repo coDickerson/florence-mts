@@ -50,13 +50,21 @@ describe('text approvals', () => {
     expect((await db.select().from(outbox).where(eq(outbox.draftId, d.id))).length).toBe(1);
   });
 
-  for (const text of ['i guess?', 'yes but change the phone number', 'not ok', 'no', 'wait', 'book it later maybe']) {
+  for (const text of ['i guess?', 'yes but change the phone number', 'not ok', 'no', 'wait', 'book it later maybe', 'ok don\u2019t send', 'yes?', 'yes, after i check with my husband']) {
     it(`"${text}" is not an approval`, async () => {
       const d = await withOnePendingDraft();
       const quote = text.split(' ')[0];
       const r = await executeTool(ctxFor(text), 'approve_pending_draft', { draftId: d.id, quote });
       expect(r.ok).toBe(false);
       expect((await pending()).length).toBe(1);
+    });
+  }
+
+  for (const text of ['Yes!', 'ok send it', 'yep, go ahead', 'Y', 'okay thanks']) {
+    it(`"${text}" approves`, async () => {
+      const d = await withOnePendingDraft();
+      const r = await executeTool(ctxFor(text), 'approve_pending_draft', { draftId: d.id, quote: text.split(/[ ,!]/)[0] });
+      expect(r.ok).toBe(true);
     });
   }
 

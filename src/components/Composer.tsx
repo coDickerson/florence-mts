@@ -40,24 +40,33 @@ export function Composer({ onSend }: { onSend: (text: string) => void }) {
         <label htmlFor="composer" className="sr-only">
           message to florence
         </label>
-        <textarea
-          id="composer"
-          ref={ref}
-          rows={1}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(pointer: fine)').matches) {
-              e.preventDefault();
-              send();
-            }
-          }}
-          placeholder="message florence"
-          className="min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-[1.4rem] border border-line bg-surface px-4 py-2 text-[1rem] leading-snug"
-        />
-        <button type="submit" className="btn btn-primary" aria-disabled={!text.trim() || over}>
-          Send
-        </button>
+        <div className="flex min-w-0 flex-1 items-end rounded-[1.375rem] border border-line bg-field pl-3.5 focus-within:border-dana focus-within:ring-2 focus-within:ring-dana/40">
+          <textarea
+            id="composer"
+            ref={ref}
+            rows={1}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(pointer: fine)').matches) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="iMessage"
+            className="min-h-[2.5rem] min-w-0 flex-1 resize-none bg-transparent py-2 text-[1.0625rem] leading-snug outline-none focus-visible:outline-none placeholder:text-muted"
+          />
+          <button
+            type="submit"
+            aria-label="Send"
+            aria-disabled={!text.trim() || over}
+            className="m-[3px] grid h-[2.125rem] w-[2.125rem] shrink-0 place-items-center rounded-full bg-dana text-white aria-disabled:opacity-40 [@media(pointer:coarse)]:h-[2.375rem] [@media(pointer:coarse)]:w-[2.375rem]"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
       </div>
     </form>
   );

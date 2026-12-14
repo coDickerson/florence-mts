@@ -16,7 +16,7 @@ async function clientIp() {
   return (h.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown';
 }
 
-async function createSandbox(db: Db): Promise<string> {
+async function createSandbox(db: Db, token = randomBytes(32).toString('base64url')): Promise<string> {
   const ip = await clientIp();
   const since = new Date(Date.now() - 3600_000);
   const [{ n }] = await db
@@ -24,8 +24,15 @@ async function createSandbox(db: Db): Promise<string> {
     .from(households)
     .where(and(eq(households.createdIp, ip), gte(households.createdAt, since)));
   if (n >= MAX_NEW_PER_IP_PER_HOUR) throw new TooManySandboxes();
-  const token = randomBytes(32).toString('base64url');
-  const id = await seedHousehold(db, { sessionTokenHash: hash(token) });
+  let id: string;
+  try {
+    id = await seedHousehold(db, { sessionTokenHash: hash(token) });
+  } catch (e) {
+    // Two first requests raced on the same token: the unique hash means only one sandbox exists. Use it.
+    const [h] = await db.select({ id: households.id }).from(households).where(eq(households.sessionTokenHash, hash(token)));
+    if (!h) throw e;
+    return h.id;
+  }
   await db.update(households).set({ createdIp: ip }).where(eq(households.id, id));
   (await cookies()).set(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 7 });
   return id;
@@ -37,6 +44,7 @@ export async function getHousehold(db: Db): Promise<string> {
   if (token) {
     const [h] = await db.select({ id: households.id }).from(households).where(eq(households.sessionTokenHash, hash(token)));
     if (h) return h.id;
+    if (/^[A-Za-z0-9_-]{40,64}$/.test(token)) return createSandbox(db, token);
   }
   return createSandbox(db);
 }

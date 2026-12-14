@@ -4,7 +4,6 @@ import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
 import { DraftCard } from './DraftCard';
-import { StatusPill } from './StatusPill';
 
 export function Thread({
   messages,
@@ -52,7 +51,7 @@ export function Thread({
   return (
     <div
       ref={scroller}
-      className="flex-1 overflow-y-auto px-3 py-3"
+      className="flex-1 overflow-y-auto px-3 pb-3 pt-2"
       onScroll={(e) => {
         const el = e.currentTarget;
         nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
@@ -61,17 +60,27 @@ export function Thread({
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      <ol className="flex flex-col gap-2" aria-label="conversation with florence">
-        {visible.map((m) => (
-          <MessageBubble key={m.seq} author={m.author === 'dana' ? 'dana' : 'florence'} body={m.body} />
-        ))}
-        {pending.map((p) => (
+      <p className="mb-3 text-center text-[0.75rem] text-muted">
+        <span className="font-semibold">iMessage</span>
+        <br />
+        Today
+      </p>
+      <ol className="flex flex-col" aria-label="conversation with florence">
+        {visible.map((m, i) => {
+          const who = m.author === 'dana' ? 'dana' : 'florence';
+          const next = visible[i + 1];
+          const tail = !next ? !(who === 'dana' && pending.length) : (next.author === 'dana' ? 'dana' : 'florence') !== who;
+          const lastDana = who === 'dana' && !pending.length && !visible.slice(i + 1).some((x) => x.author === 'dana');
+          return <MessageBubble key={m.seq} author={who} body={m.body} tail={tail} receipt={lastDana ? (next ? 'Read' : 'Delivered') : undefined} />;
+        })}
+        {pending.map((p, i) => (
           <MessageBubble
             key={p.id}
             author="dana"
             body={p.body}
             status={p.status}
             error={p.error}
+            tail={i === pending.length - 1}
             onRetry={() => onRetry(p.id)}
           />
         ))}
@@ -108,8 +117,13 @@ export function Thread({
       )}
 
       {busy && (
-        <div className="mt-3" role="status">
-          <StatusPill>florence is working…</StatusPill>
+        <div className="mt-1 pl-1" role="status">
+          <span className="sr-only">florence is typing…</span>
+          <span className="bubble bubble-them bubble-tail typing" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
         </div>
       )}
     </div>

@@ -45,7 +45,8 @@ const quoteField = z
   .min(1)
   .describe("Dana's exact words from her new message that justify this action (copied verbatim)");
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9']+/g, ' ').trim();
+const norm = (s: string) =>
+  s.normalize('NFKC').toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/[^a-z0-9']+/g, ' ').trim();
 /** The quote must be Dana's own words, on word boundaries (so "ok" can't be lifted out of "not ok" or "book"). */
 const requireQuote = (ctx: ToolContext, quote: string) => {
   const q = norm(quote);
@@ -53,13 +54,14 @@ const requireQuote = (ctx: ToolContext, quote: string) => {
     throw new ToolRefusal("quote not found in dana's message; ask her instead of assuming");
 };
 
-const AFFIRM = /^(?:y|ya|yes|yeah|yep|yup|ok|okay|k|sure|approve[d]?|send( it)?|go( ahead)?|do it|sounds good|perfect|please do|book it)\b/;
-const HEDGE = /\b(?:no|nope|not|don'?t|dont|wait|hold|stop|cancel|but|maybe|guess|unless|later|hmm|idk|change|edit)\b|\?/;
-/** A text approval needs a plain yes from Dana with no hedges anywhere in what she sent. */
+// Allowlist, not a denylist: the WHOLE message must be a plain yes. Anything else goes back to Dana or the button.
+const YES = '(?:y|ya|yes|yeah|yep|yup|ok|okay|k|sure)';
+const DO = "(?:send it|send that|book it|approve it|approve|approved|go ahead|do it|sounds good|please do|perfect|that's fine|thats fine)";
+const CLEAR_YES = new RegExp(`^(?:${YES}(?: ${YES})*(?: ${DO})?|${DO})(?: please| thanks| thank you| ty)?$`);
+/** A text approval needs a plain yes from Dana, with nothing else in what she sent. */
 const requireClearYes = (ctx: ToolContext) => {
-  const t = norm(ctx.parentText);
-  if (!AFFIRM.test(t) || HEDGE.test(ctx.parentText.toLowerCase()))
-    throw new ToolRefusal("not a clear yes. ask dana to confirm, or point her to the approve button on the card");
+  if (ctx.parentText.includes('?') || !CLEAR_YES.test(norm(ctx.parentText)))
+    throw new ToolRefusal('not a clear yes. ask dana to confirm, or point her to the approve button on the card');
 };
 
 export class ToolRefusal extends Error {}

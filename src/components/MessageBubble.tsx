@@ -6,29 +6,32 @@ export function MessageBubble({
   status,
   error,
   onRetry,
+  tail = true,
+  receipt,
 }: {
   author: 'dana' | 'florence';
   body: string;
   status?: BubbleStatus;
   error?: string;
   onRetry?: () => void;
+  /** Last bubble in a run from the same sender gets the iMessage tail. */
+  tail?: boolean;
+  /** "Delivered" under Dana's latest message, like iMessage. */
+  receipt?: string;
 }) {
   const mine = author === 'dana';
   return (
-    <li className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+    <li className={`flex flex-col ${mine ? 'items-end pr-1' : 'items-start pl-1'} ${tail ? 'mb-2' : 'mb-0.5'}`}>
       <span className="sr-only">{mine ? 'you said:' : 'florence said:'}</span>
-      <p
-        className={`max-w-[85%] whitespace-pre-wrap rounded-[1.25rem] px-4 py-2 text-[1rem] leading-relaxed ${
-          mine ? 'rounded-br-md bg-dana text-white' : 'rounded-bl-md bg-bubble text-ink'
-        }`}
-      >
+      <p className={`bubble ${mine ? 'bubble-me' : 'bubble-them'} ${tail ? 'bubble-tail' : ''} ${status === 'sending' ? 'opacity-70' : ''}`}>
         {body}
       </p>
-      {status === 'sending' && <span className="mt-1 px-2 text-[0.8125rem] text-muted">sending…</span>}
-      {status === 'sent' && <span className="mt-1 px-2 text-[0.8125rem] text-muted">sent</span>}
+      {status === 'sending' && <span className="mt-0.5 px-1 text-[0.75rem] text-muted">Sending…</span>}
+      {(status === 'sent' || receipt) && <span className="mt-0.5 px-1 text-[0.75rem] font-medium text-muted">{receipt ?? 'Delivered'}</span>}
       {status === 'failed' && (
-        <button type="button" className="btn btn-danger mt-1 text-[0.9375rem]" onClick={onRetry}>
-          {error ? `${error}. ` : ''}didn&apos;t send. tap to retry
+        <button type="button" className="mt-0.5 min-h-[2.75rem] px-1 text-[0.8125rem] text-bad" onClick={onRetry}>
+          <span aria-hidden="true">⚠︎ </span>
+          {error ? `${error}. ` : ''}Not Delivered — tap to retry
         </button>
       )}
     </li>
