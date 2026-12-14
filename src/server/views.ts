@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
 import type { Db } from '@/db/client';
-import { candidates, criterionChecks, drafts, ledgerEntries, messages, providers } from '@/db/schema';
+import { approvals, candidates, criterionChecks, drafts, ledgerEntries, messages, outbox, providers } from '@/db/schema';
+import { UNDO_WINDOW_MS } from '@/domain/drafts';
 import { checkById, selectChecks } from '@/domain/checks';
 import { getRecord } from '@/domain/memory';
 import { simNow } from '@/domain/clock';
@@ -65,6 +66,17 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
     createdAt: m.createdAt.toISOString(),
     quickReplies: (m.meta as { quickReplies?: MsgView['quickReplies'] } | null)?.quickReplies,
   }));
+  // Approved messages still held in the outbox can be undone until 30 real seconds after approval.
+  const held = ds.filter((d) => d.status === 'approved' && d.tier !== 'standing').map((d) => d.id);
+  const undo = new Map<string, string>();
+  if (held.length) {
+    const rows = await db
+      .select({ draftId: approvals.draftId, at: approvals.createdAt })
+      .from(approvals)
+      .innerJoin(outbox, and(eq(outbox.draftId, approvals.draftId), eq(outbox.status, 'queued')))
+      .where(and(eq(approvals.householdId, h), inArray(approvals.draftId, held)));
+    for (const r of rows) undo.set(r.draftId, new Date(r.at.getTime() + UNDO_WINDOW_MS).toISOString());
+  }
   const draftsOut: DraftView[] = ds
     .filter((d) => d.tier !== 'standing') // standing inquiries are in the ledger, not cards
     .map((d) => ({
@@ -78,6 +90,7 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
       tier: d.tier as DraftView['tier'],
       status: d.status as DraftView['status'],
       expiresAt: d.expiresAt?.toISOString() ?? null,
+      undoUntil: undo.get(d.id) ?? null,
     }));
   const candidatesOut: CandidateView[] = cands.map(({ c, p }) => ({
     id: c.id,

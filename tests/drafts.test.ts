@@ -14,6 +14,7 @@ import {
   PolicyError,
   type CreateDraftInput,
   APPROVAL_TTL_MS,
+  UNDO_WINDOW_MS,
 } from '@/domain/drafts';
 import { makeTestDb } from './helpers/testDb';
 
@@ -155,5 +156,23 @@ describe('drafts, approvals, outbox', () => {
     const d = await createDraft(db, h, base());
     expect(await cancelDraft(db, h, d.id, now)).toMatchObject({ ok: true });
     expect(await dispatchDue(db, h, now, channelFor)).toBe(0);
+  });
+});
+
+describe('undo-send', () => {
+  it('an approved message is held for the undo window, then sent once', async () => {
+    const d = await explicit();
+    await approveDraft(db, h, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'button', now });
+    expect(await dispatchDue(db, h, new Date(now.getTime() + UNDO_WINDOW_MS - 1000), channelFor)).toBe(0);
+    expect(await dispatchDue(db, h, new Date(now.getTime() + UNDO_WINDOW_MS + 1000), channelFor)).toBe(1);
+    expect(await dispatchDue(db, h, new Date(now.getTime() + 2 * UNDO_WINDOW_MS), channelFor)).toBe(0);
+  });
+
+  it('undo inside the window means nothing is ever sent', async () => {
+    const d = await explicit();
+    await approveDraft(db, h, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
+    expect((await cancelDraft(db, h, d.id, now)).ok).toBe(true);
+    expect(await dispatchDue(db, h, new Date(now.getTime() + 10 * UNDO_WINDOW_MS), channelFor)).toBe(0);
+    expect((await db.select().from(ledgerEntries).where(eq(ledgerEntries.draftId, d.id))).length).toBe(0);
   });
 });

@@ -225,5 +225,9 @@ export const mockApi: Api = {
     return { entries: clone(S.ledger) };
   },
   typing() {},
+  async undo() {
+    await wait();
+    return { ok: true as const };
+  },
 };
 

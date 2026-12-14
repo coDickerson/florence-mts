@@ -53,6 +53,8 @@ export interface DraftView {
   tier: 'standing' | 'explicit' | 'forbidden';
   status: 'pending' | 'approved' | 'rejected' | 'superseded' | 'expired' | 'sent' | 'cancelled';
   expiresAt: string | null;
+  /** Approved but held for undo until this real time (ISO); null once it can't be undone. */
+  undoUntil?: string | null;
 }
 
 export interface CheckView {

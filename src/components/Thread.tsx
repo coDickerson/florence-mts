@@ -4,6 +4,7 @@ import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
 import { DraftCard } from './DraftCard';
+import { UndoBar } from './UndoBar';
 
 export function Thread({
   messages,
@@ -19,6 +20,7 @@ export function Thread({
   onApprove,
   onReject,
   onEdit,
+  onUndo,
 }: {
   messages: MsgView[];
   pending: Extract<QueueItem, { kind: 'message' }>[];
@@ -33,12 +35,14 @@ export function Thread({
   onApprove: (d: DraftView) => void;
   onReject: (d: DraftView) => void;
   onEdit: (d: DraftView, body: string) => void;
+  onUndo: (d: DraftView) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const pendingCount = pending.length;
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
   const pendingDrafts = drafts.filter((d) => d.status === 'pending');
+  const heldDrafts = drafts.filter((d) => d.status === 'approved' && d.undoUntil);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -121,6 +125,14 @@ export function Thread({
               />
             );
           })}
+        </div>
+      )}
+
+      {heldDrafts.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2">
+          {heldDrafts.map((d) => (
+            <UndoBar key={d.id} draft={d} notice={notices[d.id]} onUndo={() => onUndo(d)} />
+          ))}
         </div>
       )}
 

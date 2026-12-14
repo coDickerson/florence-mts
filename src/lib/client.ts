@@ -29,6 +29,7 @@ export interface Api {
   reset(): Promise<{ ok: true }>;
   office(providerId: string, body: string): Promise<{ ok: true }>;
   ledger(): Promise<LedgerRes>;
+  undo(id: string): Promise<ActionRes>;
   /** Best-effort "Dana is typing" ping; never throws. */
   typing(): void;
 }
@@ -69,6 +70,7 @@ const realApi: Api = {
   sync: (after) => call('GET', `/api/sync?after=${after}`),
   approve: (id, version, bodyHash) => call('POST', `/api/drafts/${enc(id)}/approve`, { version, bodyHash }),
   reject: (id) => call('POST', `/api/drafts/${enc(id)}/reject`, {}),
+  undo: (id) => call('POST', `/api/drafts/${enc(id)}/cancel`, {}),
   edit: (id, version, body) => call('POST', `/api/drafts/${enc(id)}/edit`, { version, body }),
   fastForward: (hours) => call('POST', '/api/demo/fast-forward', { hours }),
   reset: () => call('POST', '/api/demo/reset', {}),

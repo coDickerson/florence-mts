@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { and, eq, lt, lte } from 'drizzle-orm';
 import type { Db } from '@/db/client';
+import { SIM_SPEED } from './clock';
 import { approvals, candidates, careCases, drafts, eventLog, ledgerEntries, outbox } from '@/db/schema';
 import type { OfficeChannel } from '@/adapters/office/types';
 import { computeTier } from './consent';
 import { getRecord } from './memory';
 import type { ApproveResult, DisclosureField, DraftKind } from './types';
 
+/** Real seconds Dana has to take back an approved message before it goes out. */
+export const UNDO_WINDOW_MS = 30_000;
 export const APPROVAL_TTL_MS = 72 * 3600_000; // simulated time (~72 real minutes at demo speed)
 
 export type Draft = typeof drafts.$inferSelect;
@@ -215,7 +218,8 @@ export async function approveDraft(
       guardianId: a.guardianId ?? null,
     });
     await tx.update(drafts).set({ status: 'approved', updatedAt: a.now }).where(eq(drafts.id, d.id));
-    await tx.insert(outbox).values({ householdId, draftId: d.id, sendAfter: a.now });
+    // Undo window: held for 30 real seconds (in case-clock units, which can run faster than real time).
+    await tx.insert(outbox).values({ householdId, draftId: d.id, sendAfter: new Date(a.now.getTime() + UNDO_WINDOW_MS * SIM_SPEED) });
     await tx.insert(eventLog).values({
       householdId,
       type: 'draft_approved',

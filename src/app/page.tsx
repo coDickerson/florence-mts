@@ -134,6 +134,16 @@ export default function Home() {
             clearNotice(d.id);
             enqueueAction({ op: 'reject', draftId: d.id });
           }}
+          onUndo={async (d: DraftView) => {
+            clearNotice(d.id);
+            try {
+              const r = await api.undo(d.id);
+              setNotices((n) => ({ ...n, [d.id]: r.ok ? 'undone. nothing was sent.' : (r.message ?? 'too late, that already went out.') }));
+            } catch {
+              setNotices((n) => ({ ...n, [d.id]: "couldn't reach florence to undo. check the Sent list in a moment." }));
+            }
+            refresh();
+          }}
           onEdit={(d: DraftView, body: string) => {
             clearNotice(d.id);
             enqueueAction({ op: 'edit', draftId: d.id, version: d.version, body });

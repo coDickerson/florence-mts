@@ -95,6 +95,7 @@ describe('case engine', () => {
     expect(d.tier).toBe('explicit');
     const now = new Date(Date.now() + 7 * 3600_000);
     expect((await approveDraft(db, h, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'button', now })).ok).toBe(true);
+    await ff(1); // past the undo window
     await tick(db, h, { llm });
     await ff(4);
     await tick(db, h, { llm });
