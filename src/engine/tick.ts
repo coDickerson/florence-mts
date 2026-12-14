@@ -27,7 +27,7 @@ export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: s
 export function digestChips(notes: Note[]) {
   const chips = notes.filter((n) => n.kind === 'fit' && n.chip).slice(0, 3).map((n) => n.chip!);
   if (!chips.length) return [];
-  return [...chips.map((c) => `book ${c}`), 'compare them'].map((t) => ({ label: t, action: { type: 'reply' as const, text: t } }));
+  return [...chips.map((c) => `book ${c}`), ...(chips.length > 1 ? ['compare them'] : ['tell me more'])].map((t) => ({ label: t, action: { type: 'reply' as const, text: t } }));
 }
 
 const MUSTS_TEXT = 'new patients, your plan, his age, ongoing epilepsy care';
