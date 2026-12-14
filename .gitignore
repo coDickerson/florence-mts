@@ -1,0 +1,17 @@
+# dependencies & build
+node_modules/
+.next/
+out/
+dist/
+coverage/
+
+# env & secrets — never commit
+.env
+.env*.local
+.env.*
+!.env.example
+
+# vercel / misc
+.vercel/
+.DS_Store
+*.log
