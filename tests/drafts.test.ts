@@ -13,6 +13,7 @@ import {
   expireDrafts,
   PolicyError,
   type CreateDraftInput,
+  APPROVAL_TTL_MS,
 } from '@/domain/drafts';
 import { makeTestDb } from './helpers/testDb';
 
@@ -119,7 +120,7 @@ describe('drafts, approvals, outbox', () => {
 
   it('expired draft rejected', async () => {
     const d = await explicit();
-    const later = new Date(now.getTime() + 25 * 3600_000);
+    const later = new Date(now.getTime() + APPROVAL_TTL_MS + 3600_000);
     const r = await approveDraft(db, h, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'button', now: later });
     expect(r).toMatchObject({ ok: false, reason: 'expired' });
     expect(await expireDrafts(db, h, later)).toEqual([]); // already marked

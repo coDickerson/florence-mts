@@ -63,6 +63,7 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
     author: m.author as MsgView['author'],
     body: m.body,
     createdAt: m.createdAt.toISOString(),
+    quickReplies: (m.meta as { quickReplies?: MsgView['quickReplies'] } | null)?.quickReplies,
   }));
   const draftsOut: DraftView[] = ds
     .filter((d) => d.tier !== 'standing') // standing inquiries are in the ledger, not cards

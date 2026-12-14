@@ -7,7 +7,7 @@ import { computeTier } from './consent';
 import { getRecord } from './memory';
 import type { ApproveResult, DisclosureField, DraftKind } from './types';
 
-export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+export const APPROVAL_TTL_MS = 72 * 3600_000; // simulated time (~72 real minutes at demo speed)
 
 export type Draft = typeof drafts.$inferSelect;
 

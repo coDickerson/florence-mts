@@ -3,10 +3,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 const MAX = 4000;
 
-export function Composer({ onSend }: { onSend: (text: string) => void }) {
+export function Composer({ onSend, onTyping }: { onSend: (text: string) => void; onTyping?: () => void }) {
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   const over = text.length > MAX;
+  const lastPing = useRef(0);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -46,7 +47,14 @@ export function Composer({ onSend }: { onSend: (text: string) => void }) {
             ref={ref}
             rows={1}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              // tell florence she's mid-thought (throttled), so it waits instead of answering half of it
+              if (e.target.value.trim() && Date.now() - lastPing.current > 2000) {
+                lastPing.current = Date.now();
+                onTyping?.();
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(pointer: fine)').matches) {
                 e.preventDefault();

@@ -1,0 +1,1 @@
+ALTER TABLE "household" ADD COLUMN "typing_until" timestamp with time zone;

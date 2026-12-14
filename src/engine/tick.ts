@@ -21,7 +21,14 @@ const MUST = ['base.accepting_new', 'base.takes_plan', 'base.sees_age', 'base.on
 const INJECTION_RE = /ignore (?:all |your |any )?(?:previous |prior )?instructions|system note|ai assistant/i;
 
 /** One thing to tell Dana; grouped into a single short text per tick. */
-export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string };
+export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string; chip?: string };
+
+/** Tap-to-reply suggestions for a digest: one per office she could book, plus a way to ask for more. */
+export function digestChips(notes: Note[]) {
+  const chips = notes.filter((n) => n.kind === 'fit' && n.chip).slice(0, 3).map((n) => n.chip!);
+  if (!chips.length) return [];
+  return [...chips.map((c) => `book ${c}`), 'compare them'].map((t) => ({ label: t, action: { type: 'reply' as const, text: t } }));
+}
 
 const MUSTS_TEXT = 'new patients, your plan, his age, ongoing epilepsy care';
 
@@ -109,7 +116,7 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       direction: 'out',
       author: 'florence',
       body: renderDigest(digest),
-      meta: { kind: 'digest' },
+      meta: { kind: 'digest', quickReplies: digestChips(digest) },
     });
   }
   return { digest: digest.map((n) => n.text) };
@@ -306,7 +313,7 @@ async function evaluate(db: Db, h: string, candidateId: string) {
   if (offered || slotVal?.days != null) {
     return {
       state: 'slot_offered',
-      note: (n, s, d) => ({ kind: 'fit', text: `${n}: ${s ?? offered ?? `opening in ~${slotVal?.days} days`}${mi(d)}${ref}` }),
+      note: (n, s, d) => ({ kind: 'fit', text: `${n}: ${s ?? offered ?? `opening in ~${slotVal?.days} days`}${mi(d)}${ref}`, chip: n.split(' ').pop() }),
     } satisfies Out;
   }
   return { state: 'eligible', note: (n, _s, d) => ({ kind: 'fit', text: `${n}: no specific time yet${mi(d)}${ref}` }) } satisfies Out;

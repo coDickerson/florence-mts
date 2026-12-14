@@ -77,6 +77,13 @@ export async function seedHousehold(db: Db, opts: { sessionTokenHash: string }):
       direction: 'out',
       author: 'florence',
       body: "hi dana. i'm on finding leo a new neurologist since dr. chen retired. i'll check which offices can actually see him and only bother you when something needs your ok. you can ask me \"where are we?\" anytime.",
+      meta: {
+        kind: 'welcome',
+        quickReplies: ['where are we?', 'what do you know about leo?', 'what have you sent?'].map((t) => ({
+          label: t,
+          action: { type: 'reply', text: t },
+        })),
+      },
     });
     return h.id;
   });

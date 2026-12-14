@@ -65,6 +65,9 @@ export function Thread({
         <br />
         Today
       </p>
+      <p className="mx-auto mb-3 max-w-[18rem] text-center text-[0.75rem] leading-snug text-muted">
+        demo: time runs 60× faster, so offices answer within minutes. &ldquo;demo controls&rdquo; below skips ahead or lets you play an office.
+      </p>
       <ol className="flex flex-col" aria-label="conversation with florence">
         {visible.map((m, i) => {
           const who = m.author === 'dana' ? 'dana' : 'florence';
@@ -86,10 +89,15 @@ export function Thread({
         ))}
       </ol>
 
-      {last?.author === 'florence' && last.quickReplies?.length && !usedQuick.has(last.seq) && (
-        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="quick replies">
+      {last?.author === 'florence' && !!last.quickReplies?.length && !usedQuick.has(last.seq) && !pending.length && (
+        <div className="mt-1 flex flex-wrap justify-end gap-2" role="group" aria-label="suggested replies">
           {last.quickReplies.map((q) => (
-            <button key={q.label} type="button" className="btn" onClick={() => onQuick(last, q.action, q.label)}>
+            <button
+              key={q.label}
+              type="button"
+              className="min-h-[2.75rem] rounded-full border border-dana px-3.5 text-[0.9375rem] text-dana"
+              onClick={() => onQuick(last, q.action, q.label)}
+            >
               {q.label}
             </button>
           ))}

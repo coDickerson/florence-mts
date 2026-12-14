@@ -29,6 +29,8 @@ export interface Api {
   reset(): Promise<{ ok: true }>;
   office(providerId: string, body: string): Promise<{ ok: true }>;
   ledger(): Promise<LedgerRes>;
+  /** Best-effort "Dana is typing" ping; never throws. */
+  typing(): void;
 }
 
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -72,6 +74,9 @@ const realApi: Api = {
   reset: () => call('POST', '/api/demo/reset', {}),
   office: (providerId, body) => call('POST', `/api/office/${enc(providerId)}`, { body }),
   ledger: () => call('GET', '/api/ledger'),
+  typing: () => {
+    void fetch('/api/typing', { method: 'POST', keepalive: true }).catch(() => {});
+  },
 };
 
 export const api: Api = process.env.NEXT_PUBLIC_MOCK === '1' ? mockApi : realApi;

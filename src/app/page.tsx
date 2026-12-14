@@ -13,6 +13,7 @@ import {
   type QueueItem,
 } from '@/lib/offlineQueue';
 import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
+import { api } from '@/lib/client';
 import { Thread } from '@/components/Thread';
 import { Composer } from '@/components/Composer';
 import { CaseSheet } from '@/components/CaseSheet';
@@ -146,7 +147,7 @@ export default function Home() {
             offline — will send when you&apos;re back
           </p>
         )}
-        <Composer onSend={send} />
+        <Composer onSend={send} onTyping={() => api.typing()} />
         <p className="mt-1 text-center">
           <button type="button" className="min-h-[2.75rem] px-3 text-[0.75rem] text-muted underline" onClick={() => setSheet('demo')}>
             demo controls

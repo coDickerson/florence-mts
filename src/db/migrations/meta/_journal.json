@@ -36,6 +36,13 @@
       "when": 1797288999162,
       "tag": "0004_draft_content_at",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797292284869,
+      "tag": "0005_typing_until",
+      "breakpoints": true
     }
   ]
 }

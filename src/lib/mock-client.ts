@@ -224,5 +224,6 @@ export const mockApi: Api = {
     await wait();
     return { entries: clone(S.ledger) };
   },
+  typing() {},
 };
 

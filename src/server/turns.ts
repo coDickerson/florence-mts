@@ -7,7 +7,9 @@ import { tick } from '@/engine/tick';
 import { hit } from './limits';
 
 const LEASE_MS = 90_000;
-const DEBOUNCE_MS = 1_500;
+const QUIET_MS = 2_500; // a gap this long after Dana's last text (and no typing) means she's done
+const MAX_WAIT_MS = 15_000; // never leave her hanging longer than this
+const MAX_TURNS = 4;
 const RETRY_AFTER_FAIL_MS = 20_000;
 export const FALLBACK = "got your message. i'm having trouble thinking right now; i'll answer as soon as i can.";
 const OUT_OF_BUDGET = "i've hit my limit for a bit, so i'll pick this back up shortly. nothing was sent.";
@@ -35,10 +37,39 @@ async function acquire(db: Db, h: string): Promise<boolean> {
 }
 const release = (db: Db, h: string) => db.update(households).set({ turnLeaseUntil: null }).where(eq(households.id, h));
 
+/** "florence is typing" — but not while she's politely waiting for Dana to finish typing. */
 export async function isBusy(db: Db, h: string): Promise<boolean> {
-  const [x] = await db.select({ l: households.turnLeaseUntil }).from(households).where(eq(households.id, h));
-  return !!x?.l && x.l > new Date();
+  const [x] = await db.select({ l: households.turnLeaseUntil, t: households.typingUntil }).from(households).where(eq(households.id, h));
+  const now = new Date();
+  return !!x?.l && x.l > now && !(x.t && x.t > now);
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * People text in bursts ("what are we waiting for" … "and what are my options").
+ * Wait until Dana has stopped typing and there's been a short gap since her last text, so one reply
+ * covers the whole thought. Bounded, so a stuck typing signal can't stall her.
+ */
+export async function waitForQuiet(db: Db, h: string, quietMs = QUIET_MS, maxMs = MAX_WAIT_MS) {
+  const until = Date.now() + maxMs;
+  while (Date.now() < until) {
+    const [x] = await db.select({ t: households.typingUntil }).from(households).where(eq(households.id, h));
+    const [last] = await db
+      .select({ at: messages.createdAt })
+      .from(messages)
+      .where(and(eq(messages.householdId, h), eq(messages.author, 'dana'), isNull(messages.processedAt)))
+      .orderBy(desc(messages.seq))
+      .limit(1);
+    if (!last) return;
+    const typing = !!x?.t && x.t.getTime() > Date.now();
+    if (!typing && Date.now() - last.at.getTime() >= quietMs) return;
+    await sleep(300);
+  }
+}
+
+const renew = (db: Db, h: string) =>
+  db.update(households).set({ turnLeaseUntil: new Date(Date.now() + LEASE_MS) }).where(eq(households.id, h));
 
 const hasUnprocessed = async (db: Db, h: string) =>
   (
@@ -72,15 +103,16 @@ export async function processHousehold(db: Db, h: string, rawLlm: LLM, opts: { d
   }
   const llm = budgeted(db, h, rawLlm);
   try {
-    if (opts.debounce !== false) await new Promise((r) => setTimeout(r, DEBOUNCE_MS));
     await tick(db, h, { llm }).catch(async () => {
       // reader outage etc.: engine steps are idempotent, next sync retries
     });
-    for (let i = 0; i < 3 && (await hasUnprocessed(db, h)); i++) {
+    for (let i = 0; i < MAX_TURNS && (await hasUnprocessed(db, h)); i++) {
+      if (opts.debounce !== false) await waitForQuiet(db, h);
+      await renew(db, h);
       const [hh] = await db.select({ f: households.lastTurnFailedAt }).from(households).where(eq(households.id, h));
       if (hh?.f && Date.now() - hh.f.getTime() < RETRY_AFTER_FAIL_MS) break;
       try {
-        await runParentTurn(db, h, llm);
+        await runParentTurn(db, h, llm); // if more texts arrived mid-turn, it bows out and we go again with all of them
         await db.update(households).set({ lastTurnFailedAt: null }).where(eq(households.id, h));
       } catch (e) {
         if (e instanceof BudgetExceeded) {
