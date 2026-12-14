@@ -15,7 +15,6 @@ import {
 import { checkById } from '@/domain/checks';
 import { simNow } from '@/domain/clock';
 import { approveDraft, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
-import { verifyQuote } from '@/domain/evidence';
 import { getFacts, upsertFact } from '@/domain/memory';
 import { BookingError, requestBooking } from '@/engine/booking';
 import { maybeDraftSca } from '@/engine/sca';
@@ -27,6 +26,10 @@ export interface ToolContext {
   /** Dana's new messages this turn — the only text that can justify approvals or memory changes. */
   parentText: string;
   parentMessageId: string;
+  /** Real time Dana sent her latest message: drafts whose text is newer than this, she hadn't seen. */
+  parentSentAt: Date;
+  /** Set once any tool changes state, so a failed turn is never re-run (no double actions). */
+  acted?: boolean;
 }
 
 type Handler = (ctx: ToolContext, input: never) => Promise<unknown>;
@@ -38,12 +41,25 @@ interface ToolDef {
 
 const quoteField = z
   .string()
-  .min(2)
+  .trim()
+  .min(1)
   .describe("Dana's exact words from her new message that justify this action (copied verbatim)");
 
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9']+/g, ' ').trim();
+/** The quote must be Dana's own words, on word boundaries (so "ok" can't be lifted out of "not ok" or "book"). */
 const requireQuote = (ctx: ToolContext, quote: string) => {
-  if (!verifyQuote(ctx.parentText, quote) && !ctx.parentText.toLowerCase().includes(quote.trim().toLowerCase()))
+  const q = norm(quote);
+  if (!q || !` ${norm(ctx.parentText)} `.includes(` ${q} `))
     throw new ToolRefusal("quote not found in dana's message; ask her instead of assuming");
+};
+
+const AFFIRM = /^(?:y|ya|yes|yeah|yep|yup|ok|okay|k|sure|approve[d]?|send( it)?|go( ahead)?|do it|sounds good|perfect|please do|book it)\b/;
+const HEDGE = /\b(?:no|nope|not|don'?t|dont|wait|hold|stop|cancel|but|maybe|guess|unless|later|hmm|idk|change|edit)\b|\?/;
+/** A text approval needs a plain yes from Dana with no hedges anywhere in what she sent. */
+const requireClearYes = (ctx: ToolContext) => {
+  const t = norm(ctx.parentText);
+  if (!AFFIRM.test(t) || HEDGE.test(ctx.parentText.toLowerCase()))
+    throw new ToolRefusal("not a clear yes. ask dana to confirm, or point her to the approve button on the card");
 };
 
 export class ToolRefusal extends Error {}
@@ -123,10 +139,13 @@ export const TOOLS: Record<string, ToolDef> = {
     schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
     run: async (ctx, input: { draftId: string; quote: string }) => {
       requireQuote(ctx, input.quote);
+      requireClearYes(ctx);
       const pend = await pendingDrafts(ctx.db, ctx.householdId);
       if (pend.length !== 1) throw new ToolRefusal(`ambiguous: ${pend.length} drafts are waiting. ask dana which one (name the recipients).`);
       const d = pend[0];
       if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft that is waiting');
+      if (d.contentAt > ctx.parentSentAt)
+        throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
       const now = await simNow(ctx.db, ctx.householdId);
       return approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
     },
@@ -253,6 +272,8 @@ export const TOOLS: Record<string, ToolDef> = {
   },
 };
 
+const READ_ONLY = new Set(['get_status', 'get_ledger', 'get_record']);
+
 export const toolSpecs: Anthropic.Tool[] = Object.entries(TOOLS).map(([name, t]) => ({
   name,
   description: t.description,
@@ -267,6 +288,7 @@ export async function executeTool(ctx: ToolContext, name: string, input: unknown
   if (!parsed.success) return { ok: false, content: `invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}` };
   try {
     const out = await def.run(ctx, parsed.data as never);
+    if (!READ_ONLY.has(name)) ctx.acted = true;
     return { ok: true, content: JSON.stringify(out ?? { ok: true }) };
   } catch (e) {
     if (e instanceof ToolRefusal || e instanceof PolicyError) {

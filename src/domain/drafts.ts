@@ -168,6 +168,7 @@ export async function editDraft(
         version: d.version + 1,
         expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
         updatedAt: now,
+        contentAt: new Date(),
       })
       .where(eq(drafts.id, d.id))
       .returning();

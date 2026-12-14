@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { households, messages } from '@/db/schema';
 import { runParentTurn } from '@/agent/conversation';
-import type { LLM } from '@/agent/llm';
+import type { LLM, TurnRequest } from '@/agent/llm';
 import { tick } from '@/engine/tick';
 import { hit } from './limits';
 
@@ -11,6 +11,19 @@ const DEBOUNCE_MS = 1_500;
 const RETRY_AFTER_FAIL_MS = 20_000;
 export const FALLBACK = "got your message. i'm having trouble thinking right now; i'll answer as soon as i can.";
 const OUT_OF_BUDGET = "i've hit my limit for a bit, so i'll pick this back up shortly. nothing was sent.";
+
+export class BudgetExceeded extends Error {}
+
+/** Every model call (conversation steps and office-reply reads) counts against the household's hourly budget. */
+export function budgeted(db: Db, h: string, llm: LLM): LLM {
+  const gate = async () => {
+    if (!(await hit(db, h, 'llm_call'))) throw new BudgetExceeded();
+  };
+  return {
+    turn: async (req: TurnRequest) => (await gate(), llm.turn(req)),
+    structured: async (req) => (await gate(), llm.structured(req)),
+  };
+}
 
 async function acquire(db: Db, h: string): Promise<boolean> {
   const rows = await db
@@ -50,8 +63,9 @@ async function postOnce(db: Db, h: string, body: string) {
  * Single-flight via a DB lease; debounced so double texts become one turn; loops while new
  * messages arrived during the turn, so she never gets a reply to a stale message.
  */
-export async function processHousehold(db: Db, h: string, llm: LLM, opts: { debounce?: boolean } = {}) {
+export async function processHousehold(db: Db, h: string, rawLlm: LLM, opts: { debounce?: boolean } = {}) {
   if (!(await acquire(db, h))) return;
+  const llm = budgeted(db, h, rawLlm);
   try {
     if (opts.debounce !== false) await new Promise((r) => setTimeout(r, DEBOUNCE_MS));
     await tick(db, h, { llm }).catch(async () => {
@@ -60,14 +74,14 @@ export async function processHousehold(db: Db, h: string, llm: LLM, opts: { debo
     for (let i = 0; i < 3 && (await hasUnprocessed(db, h)); i++) {
       const [hh] = await db.select({ f: households.lastTurnFailedAt }).from(households).where(eq(households.id, h));
       if (hh?.f && Date.now() - hh.f.getTime() < RETRY_AFTER_FAIL_MS) break;
-      if (!(await hit(db, h, 'llm_call'))) {
-        await postOnce(db, h, OUT_OF_BUDGET);
-        break;
-      }
       try {
         await runParentTurn(db, h, llm);
         await db.update(households).set({ lastTurnFailedAt: null }).where(eq(households.id, h));
       } catch (e) {
+        if (e instanceof BudgetExceeded) {
+          await postOnce(db, h, OUT_OF_BUDGET);
+          break;
+        }
         console.error('turn failed', e instanceof Error ? e.message : e);
         await db.update(households).set({ lastTurnFailedAt: new Date() }).where(eq(households.id, h));
         await postOnce(db, h, FALLBACK);

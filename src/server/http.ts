@@ -16,7 +16,7 @@ export async function route<T>(
   fn: (ctx: { db: Db; h: string; input: T }) => Promise<Response>,
 ): Promise<Response> {
   try {
-    const db = getDb();
+    const db = await getDb();
     const h = await getHousehold(db);
     let input = undefined as T;
     if (schema) {

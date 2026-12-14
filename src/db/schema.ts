@@ -211,6 +211,8 @@ export const drafts = pgTable(
     tierReasons: jsonb('tier_reasons').notNull().default(sql`'[]'::jsonb`),
     status: text('status').notNull().default('pending'),
     expiresAt: ts('expires_at'),
+    /** Real (wall-clock) time the current version's text was created. Text approvals only count for versions Dana saw before replying. */
+    contentAt: ts('content_at').notNull().defaultNow(),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },

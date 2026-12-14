@@ -53,7 +53,8 @@ export async function runParentTurn(db: Db, householdId: string, llm: LLM): Prom
     content: `[now: ${now.toISOString()}; dana's new message${pending.length > 1 ? 's' : ''} below]\n${parentText}`,
   });
 
-  const ctx: ToolContext = { db, householdId, parentText, parentMessageId: pending[pending.length - 1].id };
+  const last = pending[pending.length - 1];
+  const ctx: ToolContext = { db, householdId, parentText, parentMessageId: last.id, parentSentAt: last.createdAt };
   let reply = '';
   let steps = 0;
   try {
@@ -84,7 +85,9 @@ export async function runParentTurn(db: Db, householdId: string, llm: LLM): Prom
       .update(agentTurns)
       .set({ status: 'failed', steps, error: e instanceof Error ? e.message.slice(0, 500) : 'error', finishedAt: new Date() })
       .where(eq(agentTurns.id, turn.id));
-    throw e; // caller keeps the messages unprocessed and posts a fallback
+    if (!ctx.acted) throw e; // nothing changed: caller keeps the messages unprocessed and retries later
+    // Something already happened this turn: never re-run it (no double actions). Close it out honestly instead.
+    reply = "i made the change you asked for, but lost my train of thought before i could confirm. ask \"where are we?\" to see the latest.";
   }
 
   await db.transaction(async (tx) => {

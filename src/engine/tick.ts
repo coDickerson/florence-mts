@@ -184,8 +184,10 @@ async function handleOfficeReply(
     await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unrelated', data: { messageId: m.id } });
     return `${short}'s office sent something that doesn't look like a reply about leo. i set it aside.`;
   }
-  if (INJECTION_RE.test(m.body)) {
+  const injected = INJECTION_RE.test(m.body);
+  if (injected) {
     notes.push(`heads up: ${short}'s reply included instructions aimed at an ai. i ignored them and nothing was sent.`);
+    await db.insert(eventLog).values({ householdId: h, type: 'office_injection_flagged', data: { messageId: m.id } });
   }
   for (const f of reading.findings) {
     await recordFinding(db, h, { candidateId: cand.c.id, checkId: f.checkId, value: f.value, messageId: m.id, quote: f.quote });
@@ -194,7 +196,8 @@ async function handleOfficeReply(
     await db.update(candidates).set({ offeredSlots: [reading.offeredSlot] }).where(eq(candidates.id, cand.c.id));
   }
 
-  if (reading.requestsInfo.length) {
+  // A message that tries to steer the AI never earns a request for Leo's info.
+  if (reading.requestsInfo.length && !injected) {
     const asked = reading.requestsInfo.filter((x) => x !== 'referral' && x !== 'records');
     if (asked.length) {
       const { body, fields } = shareInfoText(r, asked);
