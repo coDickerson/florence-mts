@@ -17,7 +17,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
         .update(households)
         .set({ simClockOffsetMs: sql`${households.simClockOffsetMs} + ${input.hours * 3600_000}` })
         .where(eq(households.id, h));
-      await processHousehold(db, h, getLLM(), { debounce: false }); // advance now so the effect is visible
+      await processHousehold(db, h, getLLM(), { debounce: false, waitMs: 25_000 }); // advance now so the effect is visible
       return NextResponse.json({ ok: true });
     });
   }

@@ -63,8 +63,13 @@ async function postOnce(db: Db, h: string, body: string) {
  * Single-flight via a DB lease; debounced so double texts become one turn; loops while new
  * messages arrived during the turn, so she never gets a reply to a stale message.
  */
-export async function processHousehold(db: Db, h: string, rawLlm: LLM, opts: { debounce?: boolean } = {}) {
-  if (!(await acquire(db, h))) return;
+export async function processHousehold(db: Db, h: string, rawLlm: LLM, opts: { debounce?: boolean; waitMs?: number } = {}) {
+  // Demo fast-forward waits for an in-flight run instead of silently skipping (the clock already moved).
+  const until = Date.now() + (opts.waitMs ?? 0);
+  while (!(await acquire(db, h))) {
+    if (Date.now() >= until) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
   const llm = budgeted(db, h, rawLlm);
   try {
     if (opts.debounce !== false) await new Promise((r) => setTimeout(r, DEBOUNCE_MS));
