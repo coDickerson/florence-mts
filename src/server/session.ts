@@ -1,6 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { cookies, headers } from 'next/headers';
+import { isMinted, mintToken } from './session-token';
 import type { Db } from '@/db/client';
 import { households } from '@/db/schema';
 import { seedHousehold } from '@/db/seed';
@@ -16,7 +17,8 @@ async function clientIp() {
   return (h.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown';
 }
 
-async function createSandbox(db: Db, token = randomBytes(32).toString('base64url')): Promise<string> {
+async function createSandbox(db: Db, minted?: string): Promise<string> {
+  const token = minted ?? (await mintToken());
   const ip = await clientIp();
   const since = new Date(Date.now() - 3600_000);
   const [{ n }] = await db
@@ -44,7 +46,8 @@ export async function getHousehold(db: Db): Promise<string> {
   if (token) {
     const [h] = await db.select({ id: households.id }).from(households).where(eq(households.sessionTokenHash, hash(token)));
     if (h) return h.id;
-    if (/^[A-Za-z0-9_-]{40,64}$/.test(token)) return createSandbox(db, token);
+    // Adopt only tokens this server signed (set by the proxy on page load); anything else gets a fresh one.
+    if (await isMinted(token)) return createSandbox(db, token);
   }
   return createSandbox(db);
 }
