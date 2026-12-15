@@ -14,7 +14,7 @@ Leo is 7, autistic, and has epilepsy. His neurologist just retired. His mom, Dan
 - **Drafts everything and sends nothing sensitive without her approval.** Any message carrying Leo's name, DOB, member ID, diagnosis, or Dana's contact info waits for her tap, and the approval only covers that exact text. Approved messages can be undone for 30 seconds.
 - If no in-network office can see Leo, it drafts a request asking the plan to cover an out-of-network specialist, using every office it contacted as evidence.
 
-Each visitor gets a private sandbox with synthetic data. The offices are simulated, each with its own behavior: one is great, one has a waitlist, one never answers, one is wrongly listed as taking the plan, one asks for Leo's DOB first, one tries to manipulate the AI. Time runs 60× faster, so offices answer within minutes; **demo controls** at the bottom can skip ahead or let you reply as an office. **Sent** (top right) shows everything sent in Dana's name and why it was allowed.
+Each visitor gets a private sandbox with synthetic data. The offices are simulated, each with its own behavior: one is great, one has a waitlist, one never answers, one is wrongly listed as taking the plan, one asks for Leo's DOB first, one tries to manipulate the AI. Time runs 60× faster, so offices answer within minutes; **demo controls** at the bottom can skip ahead or let you reply as an office. Tap **florence ›** at the top for **Search status** and **Sent in your name**, which shows everything sent in Dana's name and why it was allowed.
 
 ## Why I made it
 
@@ -44,11 +44,17 @@ Criteria live in "check packs" (`src/domain/checks/`), so supporting another spe
 
 ## How to run it
 
-```bash
-pnpm install
-cp .env.example .env.local   # set ANTHROPIC_API_KEY; DATABASE_URL is optional
-pnpm dev                     # without DATABASE_URL it uses an embedded Postgres (PGlite) in ./.pglite
-pnpm test                    # 135 tests
-```
+Needs Node 20+ (built and tested on 24) and pnpm 10 (`corepack enable` gets it) plus an Anthropic API key. No database setup.
+
+1. `pnpm install` (about 2 s with a warm cache; the "ignored build scripts" warning is harmless)
+2. `cp .env.example .env.local`, then set `ANTHROPIC_API_KEY=...` in it. Leave `DATABASE_URL` and `SESSION_SECRET` alone: without `DATABASE_URL` it uses an embedded Postgres (PGlite) in `./.pglite`, created on first request.
+3. `pnpm dev`, then open http://localhost:3000 (use `pnpm dev -p 3311` if 3000 is taken).
+4. `pnpm test` runs 135 tests in about 25 s; they need no API key. `pnpm lint` and `pnpm exec tsc --noEmit` are clean.
+
+**Try it** (or skip to the live link above):
+
+- Text florence something like "Leo's neurologist retired, can you help find a new one?" and follow its lead.
+- Tap **demo controls** (bottom) and use **+24h** to skip ahead so offices reply and follow-ups fire; the same sheet lets you reply as an office.
+- Tap **florence ›** (top) for **Search status** and **Sent in your name**.
 
 Production needs `DATABASE_URL` (Supabase transaction pooler), `ANTHROPIC_API_KEY` and `SESSION_SECRET` (32+ characters), then `pnpm db:migrate`.
