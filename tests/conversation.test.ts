@@ -105,16 +105,32 @@ describe('text approvals', () => {
     const okDraft = two.find((x) => x.id !== d.id)!;
     const wrong = await executeTool(ctxFor('yes okafor'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
     expect(wrong.ok).toBe(false);
-    const r = await executeTool(ctxFor('send the okafor one'), 'approve_pending_draft', { draftId: okDraft.id, quote: 'send' });
+    const r = await executeTool(ctxFor('yes, send the Okafor booking'), 'approve_pending_draft', { draftId: okDraft.id, quote: 'send' });
     expect(r.ok).toBe(true);
     expect((await pending()).map((x) => x.id)).toEqual([d.id]);
     const notYes = await executeTool(ctxFor('osei maybe later'), 'approve_pending_draft', { draftId: d.id, quote: 'osei' });
     expect(notYes.ok).toBe(false);
-    for (const t of ['send a message to osei', 'ask osei about parking', 'osei?', 'yes osei and tell them about his meds']) {
+    for (const t of ['send a message to osei', 'send a booking request to osei', 'yes send osei a note', 'ask osei about parking', 'osei?', 'yes osei and tell them about his meds']) {
       const r2 = await executeTool(ctxFor(t), 'approve_pending_draft', { draftId: d.id, quote: t.split(' ')[0].replace('?', '') });
       expect(r2.ok, t).toBe(false);
     }
   });
+
+  for (const t of ['yes send the okafor one', 'send the okafor one', 'yes okafor', 'okafor yes please', 'ok send okafor']) {
+    it(`"${t}" approves only the Okafor message when two are waiting`, async () => {
+      const d = await withOnePendingDraft();
+      const [ok] = await db
+        .select({ id: candidates.id })
+        .from(candidates)
+        .innerJoin(providers, eq(providers.id, candidates.providerId))
+        .where(and(eq(candidates.householdId, h), eq(providers.externalId, 'p-okafor')));
+      await executeTool(ctxFor('ask okafor about parking'), 'message_office', { candidateId: ok.id, body: 'do you have parking?' });
+      const okDraft = (await pending()).find((x) => x.id !== d.id)!;
+      const r = await executeTool(ctxFor(t, new Date(Date.now() + 1000)), 'approve_pending_draft', { draftId: okDraft.id, quote: t.split(' ')[0] });
+      expect(r.ok).toBe(true);
+      expect((await pending()).map((x) => x.id)).toEqual([d.id]);
+    });
+  }
 
   it("a yes can't approve a message whose approval text she was never sent", async () => {
     const d = await withOnePendingDraft();

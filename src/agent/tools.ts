@@ -71,7 +71,7 @@ const nameWords = (label: string) =>
     .split(' ')
     .filter((w) => w.length > 1);
 // Kept tiny on purpose: anything else Dana writes must itself be a plain yes, or it isn't an approval.
-const FILLER = new Set(['the', 'one', 'dr']);
+const FILLER = new Set(['the', 'one', 'dr', 'booking', 'request']);
 // Generic words that appear in office names and must never count as naming one.
 const GENERIC = new Set(['dr', 'pediatric', 'neurology', 'neuro', 'child', 'children', 'childrens', "children's", 'of', 'the', 'and', 'group', 'center', 'specialty', 'family', 'associates', 'east', 'bay']);
 
@@ -90,8 +90,9 @@ const pickApproved = (ctx: ToolContext, pend: Draft[]): Draft => {
   // Remove only the name words she actually used (+ "the"/"one"/"dr"); the rest must be a plain yes.
   // "send the okafor one" -> "send" (ok, she named it); "send a message to okafor" -> "send a message to" (not a yes).
   const strip = new Set([...matched(d), ...FILLER]);
-  const rest = words.filter((w) => !strip.has(w)).join(' ');
-  if (named.length && rest === 'send' && !ctx.parentText.includes('?')) return d;
+  let rest = words.filter((w) => !strip.has(w)).join(' ');
+  // Naming the office stands in for "it": "yes send the okafor one" reads as "yes send it".
+  if (named.length) rest = rest.replace(/\bsend$/, 'send it');
   requireClearYes(ctx, rest);
   return d;
 };
