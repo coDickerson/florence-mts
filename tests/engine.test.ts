@@ -140,3 +140,28 @@ describe('contradictions', () => {
     expect(last.body).not.toMatch(/^- Dr\. Siobhan Brennan:/m); // never listed as a confirmed option
   });
 });
+
+describe('booking after a change of mind', () => {
+  it('after undo or reject, the same office can be booked again; never two live requests', async () => {
+    const { requestBooking, BookingError } = await import('@/engine/booking');
+    const { cancelDraft, rejectDraft } = await import('@/domain/drafts');
+    await tick(db, h, { llm });
+    await ff(7);
+    await tick(db, h, { llm });
+    const [cand] = await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .innerJoin(providers, eq(providers.id, candidates.providerId))
+      .where(and(eq(candidates.householdId, h), eq(providers.externalId, 'p-okafor')));
+    const d1 = await requestBooking(db, h, cand.id);
+    await expect(requestBooking(db, h, cand.id)).rejects.toBeInstanceOf(BookingError); // pending: no duplicate
+    const now = new Date(Date.now() + 7 * 3600_000);
+    expect((await approveDraft(db, h, { draftId: d1.id, version: d1.version, bodyHash: d1.bodyHash, via: 'button', now })).ok).toBe(true);
+    await expect(requestBooking(db, h, cand.id)).rejects.toBeInstanceOf(BookingError); // sending: no duplicate
+    expect((await cancelDraft(db, h, d1.id, now)).ok).toBe(true); // undo
+    const d2 = await requestBooking(db, h, cand.id);
+    expect((await rejectDraft(db, h, d2.id, now)).ok).toBe(true);
+    const d3 = await requestBooking(db, h, cand.id);
+    expect(d3.kind).toBe('book');
+  });
+});

@@ -48,7 +48,7 @@ Criteria live in "check packs" (`src/domain/checks/`), so supporting another spe
 pnpm install
 cp .env.example .env.local   # set ANTHROPIC_API_KEY; DATABASE_URL is optional
 pnpm dev                     # without DATABASE_URL it uses an embedded Postgres (PGlite) in ./.pglite
-pnpm test                    # 124 tests
+pnpm test                    # 125 tests
 ```
 
 Production needs `DATABASE_URL` (Supabase transaction pooler), `ANTHROPIC_API_KEY` and `SESSION_SECRET` (32+ characters), then `pnpm db:migrate`.

@@ -109,7 +109,7 @@ export const TOOLS: Record<string, ToolDef> = {
         )
           .filter((d) => d.tier === 'explicit')
           .map((d) => ({ kind: d.kind, to: d.recipientLabel, status: d.status === 'approved' ? 'approved, sending (she can still undo for a few seconds)' : 'sent' })),
-        stateMeanings: { booking_requested: 'Dana approved a booking request; waiting for the office to confirm the time' },
+        stateMeanings: { booking_requested: 'a booking request was drafted for this office; see waitingOnDana / approvedByDana for where it is. if it is in neither, it was rejected or undone and request_booking can draft it again' },
       };
     },
   },
