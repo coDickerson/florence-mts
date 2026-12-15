@@ -9,7 +9,7 @@ const BASE: Record<CandidateState, CandidateState[]> = {
   awaiting_reply: ['eligible', 'ineligible', 'waitlisted', 'unreachable', 'slot_offered', 'awaiting_reply'],
   eligible: ['slot_offered', 'waitlisted', 'ineligible', 'awaiting_reply'],
   waitlisted: ['slot_offered', 'eligible', 'ineligible', 'awaiting_reply'],
-  slot_offered: ['booking_requested', 'eligible', 'waitlisted'],
+  slot_offered: ['booking_requested', 'eligible', 'waitlisted', 'awaiting_reply'], // back to waiting if the office contradicts itself
   booking_requested: ['booked', 'slot_offered', 'eligible'],
   ineligible: ['awaiting_reply'],
   unreachable: ['awaiting_reply'],

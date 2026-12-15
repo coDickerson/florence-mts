@@ -128,3 +128,16 @@ describe('digest', () => {
     expect(msgs.map((m) => m.body).join('\n')).toMatch(/nakamura[^\n]*referral/);
   });
 });
+
+describe('contradictions', () => {
+  it('an office that contradicts itself is never offered as bookable', async () => {
+    await tick(db, h, { llm });
+    await ff(30);
+    await tick(db, h, { llm });
+    expect(await stateOf('p-brennan')).not.toBe('slot_offered');
+    const msgs = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')));
+    const last = msgs.at(-1)!;
+    const chips = ((last.meta as { quickReplies?: { label: string }[] }).quickReplies ?? []).map((q) => q.label.toLowerCase());
+    expect(chips.some((c) => c.includes('brennan'))).toBe(false);
+  });
+});

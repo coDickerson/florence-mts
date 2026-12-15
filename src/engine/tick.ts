@@ -21,7 +21,14 @@ const MUST = ['base.accepting_new', 'base.takes_plan', 'base.sees_age', 'base.on
 const INJECTION_RE = /ignore (?:all |your |any )?(?:previous |prior )?instructions|system note|ai assistant/i;
 
 /** One thing to tell Dana; grouped into a single short text per tick. */
-export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string; chip?: string };
+/** `key` = the office an outcome is about; only its latest outcome in a tick is shown (no "fits" + "conflicting" for the same office). */
+export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string; chip?: string; key?: string };
+
+export function latestPerOffice(notes: Note[]): Note[] {
+  const lastIdx = new Map<string, number>();
+  notes.forEach((n, i) => n.key && lastIdx.set(n.key, i));
+  return notes.filter((n, i) => !n.key || lastIdx.get(n.key) === i);
+}
 
 /** Tap-to-reply suggestions for a digest: one per office she could book, plus a way to ask for more. */
 export function digestChips(notes: Note[]) {
@@ -34,7 +41,7 @@ const MUSTS_TEXT = 'new patients, your plan, his age, ongoing epilepsy care';
 
 /** Groups a tick's notes into one text: alerts first, then the shortlist, then backups/ruled out, at most one question. */
 export function renderDigest(notes: Note[]): string {
-  const of = (k: Note['kind']) => notes.filter((n) => n.kind === k).map((n) => n.text);
+  const of = (k: Note['kind']) => notes.filter((n) => n.kind === k && n.text).map((n) => n.text);
   const parts: string[] = [...of('alert')];
   const fits = of('fit');
   if (fits.length === 1) parts.push(`good news: confirmed with their office (${MUSTS_TEXT}):\n- ${fits[0]}`);
@@ -115,8 +122,8 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       thread: 'parent',
       direction: 'out',
       author: 'florence',
-      body: renderDigest(digest),
-      meta: { kind: 'digest', quickReplies: digestChips(digest) },
+      body: renderDigest(latestPerOffice(digest)),
+      meta: { kind: 'digest', quickReplies: digestChips(latestPerOffice(digest)) },
     });
   }
   return { digest: digest.map((n) => n.text) };
@@ -263,9 +270,10 @@ async function handleOfficeReply(
   }
   if (outcome.state && outcome.state !== cand.c.state) {
     const moved = await moveTo(db, h, cand.c.id, outcome.state);
-    if (moved) notes.push(outcome.note(short, reading.offeredSlot, cand.distanceMi));
-  } else if (outcome.conflict) {
-    notes.push({ kind: 'other', text: `${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting it until they clarify.` });
+    if (moved) notes.push({ ...outcome.note(short, reading.offeredSlot, cand.distanceMi), key: cand.c.id });
+  }
+  if (outcome.conflict) {
+    notes.push({ kind: 'other', key: cand.c.id, text: `${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting them until they clarify.` });
   }
   return notes;
 }
@@ -304,7 +312,9 @@ async function evaluate(db: Db, h: string, candidateId: string) {
   if (refuted) {
     return { state: 'ineligible', note: (n) => ({ kind: 'out', text: `${n} (${REFUTED_SHORT[refuted]})` }) } satisfies Out;
   }
-  if (conflict) return { conflict: LABEL[conflict], note: none } satisfies Out;
+  // A contradicted must-have means we no longer know: back to waiting (no booking offered on shaky ground).
+  if (conflict)
+    return { conflict: LABEL[conflict], state: ['eligible', 'slot_offered', 'waitlisted'].includes(cand?.state ?? '') ? 'awaiting_reply' : undefined, note: none } satisfies Out;
   if (!allConfirmed) return { note: none } satisfies Out;
   if (slotVal?.waitlistWeeks && !offered) {
     return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (can see leo, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
