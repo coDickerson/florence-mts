@@ -31,6 +31,13 @@ const find = (value: unknown, quote: string, messageId = msgId, checkId = 'base.
   recordFinding(db, h, { candidateId: cid, checkId, value, messageId, quote });
 
 describe('verifyQuote', () => {
+  it('ignores punctuation the reader added, but not changed words', () => {
+    const body = "hi, yes we're taking new pts. we do take golden bay medi-cal.";
+    expect(verifyQuote(body, "yes, we're taking new pts")).toBe(true);
+    expect(verifyQuote(body, "we're taking new pts.")).toBe(true);
+    expect(verifyQuote(body, "yes we're not taking new pts")).toBe(false);
+    expect(verifyQuote(body, 'we do take golden bay medi cal')).toBe(true);
+  });
   it('normalizes case, whitespace, curly quotes, dashes', () => {
     expect(verifyQuote(BODY, 'we are accepting new patients')).toBe(true);
     expect(verifyQuote(BODY, "we don't take medi-cal - sorry")).toBe(true);

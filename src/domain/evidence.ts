@@ -10,6 +10,8 @@ const normalize = (s: string) =>
     .replace(/[‘’‛]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[‐-―−]/g, '-')
+    // Punctuation isn't evidence: "yes, we're taking" quotes "yes we're taking". Words must still match exactly.
+    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
