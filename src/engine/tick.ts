@@ -63,6 +63,8 @@ export function inquiryChecks(r: HouseholdRecord): Check[] {
  * Idempotent: each step only acts on rows in the state that step handles.
  */
 export async function tick(db: Db, householdId: string, deps: TickDeps): Promise<{ digest: string[] }> {
+  // Any waiting draft Dana hasn't been texted about (e.g. a previous tick failed midway) gets its approval text first.
+  await postMissingAsks(db, householdId);
   const now = await simNow(db, householdId);
   const digest: Note[] = [];
   const [cs] = await db

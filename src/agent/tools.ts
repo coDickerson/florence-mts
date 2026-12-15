@@ -10,11 +10,12 @@ import {
   drafts,
   eventLog,
   ledgerEntries,
+  messages,
   providers,
 } from '@/db/schema';
 import { checkById } from '@/domain/checks';
 import { simNow } from '@/domain/clock';
-import { type Draft, approveDraft, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
+import { type Draft, approveDraft, postMissingAsks, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
 import { getFacts, upsertFact } from '@/domain/memory';
 import { BookingError, requestBooking } from '@/engine/booking';
 import { maybeDraftSca } from '@/engine/sca';
@@ -184,6 +185,16 @@ export const TOOLS: Record<string, ToolDef> = {
       if (!pend.length) throw new ToolRefusal('nothing is waiting for approval');
       const d = pickApproved(ctx, pend);
       if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft she said yes to');
+      // Her yes only counts for text she was actually shown: the approval text for this exact version, sent before her reply.
+      const shown = await ctx.db
+        .select({ meta: messages.meta, at: messages.createdAt })
+        .from(messages)
+        .where(and(eq(messages.householdId, ctx.householdId), eq(messages.author, 'florence')));
+      const asked = shown.some((m) => {
+        const x = m.meta as { kind?: string; draftId?: string; version?: number } | null;
+        return x?.kind === 'approval_ask' && x.draftId === d.id && x.version === d.version && m.at <= ctx.parentSentAt;
+      });
+      if (!asked) throw new ToolRefusal("she hasn't been shown this exact message yet. it will be texted to her; ask her to reply to it.");
       if (d.contentAt > ctx.parentSentAt)
         throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
       const now = await simNow(ctx.db, ctx.householdId);
@@ -310,6 +321,7 @@ export const TOOLS: Record<string, ToolDef> = {
       const [cs] = await ctx.db.select().from(careCases).where(eq(careCases.householdId, ctx.householdId));
       const r = await getRecord(ctx.db, ctx.householdId);
       const msg = await maybeDraftSca(ctx.db, ctx.householdId, cs.id, r, await simNow(ctx.db, ctx.householdId), true);
+      await postMissingAsks(ctx.db, ctx.householdId);
       return msg ? { drafted: true } : { drafted: false, reason: 'one already exists' };
     },
   },

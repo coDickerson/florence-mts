@@ -78,7 +78,7 @@ describe('text approvals', () => {
     const d = await withOnePendingDraft();
     const r = await executeTool(ctxFor('yes', new Date(Date.now() - 60_000)), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
     expect(r.ok).toBe(false);
-    expect(r.content).toMatch(/after dana's message/);
+    expect(r.content).toMatch(/after dana's message|shown/);
   });
 
   it('ambiguous yes with two drafts waiting asks which', async () => {
@@ -114,6 +114,28 @@ describe('text approvals', () => {
       const r2 = await executeTool(ctxFor(t), 'approve_pending_draft', { draftId: d.id, quote: t.split(' ')[0].replace('?', '') });
       expect(r2.ok, t).toBe(false);
     }
+  });
+
+  it("a yes can't approve a message whose approval text she was never sent", async () => {
+    const d = await withOnePendingDraft();
+    const { createDraft } = await import('@/domain/drafts');
+    await executeTool(ctxFor('x'), 'reject_draft', { draftId: d.id, quote: 'x' }).catch(() => undefined);
+    await db.update(drafts).set({ status: 'rejected' }).where(eq(drafts.id, d.id));
+    const unseen = await createDraft(db, h, {
+      caseId: d.caseId,
+      candidateId: d.candidateId,
+      kind: 'share_info',
+      recipientProviderId: d.recipientProviderId,
+      recipientLabel: d.recipientLabel,
+      body: "Leo's date of birth is 2019-03-14.",
+      declared: ['dob'],
+      authoredBy: 'template',
+      now: new Date(),
+      announce: false,
+    });
+    const r = await executeTool(ctxFor('yes', new Date(Date.now() + 1000)), 'approve_pending_draft', { draftId: unseen.id, quote: 'yes' });
+    expect(r.ok).toBe(false);
+    expect(r.content).toMatch(/shown/);
   });
 
   it('anything needing approval is texted to Dana with the exact message and what it shares', async () => {
