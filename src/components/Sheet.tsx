@@ -17,7 +17,9 @@ export function Sheet({
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
+  const openRef = useRef(open);
   useEffect(() => {
+    openRef.current = open;
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
@@ -29,7 +31,10 @@ export function Sheet({
       ref={ref}
       aria-labelledby={titleId}
       className={`sheet ${dashed ? 'sheet-dashed' : ''}`}
-      onClose={onClose}
+      // Only report closes the user made (Esc). When the parent closed us to open another sheet, don't undo that.
+      onClose={() => {
+        if (openRef.current) onClose();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}
