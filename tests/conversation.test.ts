@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/db/client';
 import { candidates, careCases, drafts, eventLog, households, messages, outbox, providers } from '@/db/schema';
 import { seedHousehold } from '@/db/seed';
+import { SimulatedOffice } from '@/adapters/office/simulated';
 import { fixtureText, fixtureToolCall, FixtureLLM } from '@/agent/llm';
 import { runParentTurn } from '@/agent/conversation';
 import { executeTool, type ToolContext } from '@/agent/tools';
+import { dispatchDue } from '@/domain/drafts';
 import { tick } from '@/engine/tick';
-import { budgeted, BudgetExceeded } from '@/server/turns';
+import { budgeted, BudgetExceeded, processHousehold } from '@/server/turns';
 import { LIMITS } from '@/server/limits';
 import { makeTestDb } from './helpers/testDb';
 import { RuleReaderLLM } from './helpers/ruleReader';
@@ -250,4 +252,93 @@ describe('turn runner', () => {
     const ev = await db.select().from(eventLog).where(and(eq(eventLog.householdId, h), eq(eventLog.type, 'tool_refused')));
     expect(ev.length).toBe(1);
   });
+});
+
+/** A model that is down: every call throws, and is counted. */
+const modelDown = () => {
+  const llm = new FixtureLLM();
+  const fail = async () => {
+    llm.calls.push({ kind: 'turn', req: null });
+    throw new Error('model down');
+  };
+  llm.turn = fail;
+  llm.structured = fail as FixtureLLM['structured'];
+  return llm;
+};
+const lastFlorence = async () =>
+  (await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')))).sort((a, b) => a.seq - b.seq).at(-1)!;
+const draftById = async (id: string) => (await db.select().from(drafts).where(eq(drafts.id, id)))[0];
+const okaforCandidate = async () =>
+  (
+    await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .innerJoin(providers, eq(providers.id, candidates.providerId))
+      .where(and(eq(candidates.householdId, h), eq(providers.externalId, 'p-okafor')))
+  )[0];
+
+describe('approve and undo without the model', () => {
+  it('a plain yes approves the waiting draft with the model down, and florence confirms', async () => {
+    const d = await withOnePendingDraft();
+    await say('yes');
+    const llm = modelDown();
+    expect((await runParentTurn(db, h, llm)).replied).toBe(true);
+    expect(llm.calls.length).toBe(0);
+    expect((await draftById(d.id)).status).toBe('approved');
+    expect((await db.select().from(outbox).where(eq(outbox.draftId, d.id))).length).toBe(1);
+    expect((await lastFlorence()).body).toBe('Approved. The message to Dr. Kwame Osei goes out in 30 seconds. Reply "undo" to stop it.');
+    const dana = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'dana')));
+    expect(dana.every((m) => m.processedAt)).toBe(true);
+    const ev = await db.select().from(eventLog).where(and(eq(eventLog.householdId, h), eq(eventLog.type, 'fast_path')));
+    expect(ev.map((e) => e.data)).toEqual([{ action: 'approve', draftId: d.id }]);
+  });
+
+  it('"undo" stops an approved message with the model down, and nothing is ever sent', async () => {
+    const d = await withOnePendingDraft();
+    await say('yes');
+    const llm = modelDown();
+    await runParentTurn(db, h, llm);
+    await say('undo please');
+    await runParentTurn(db, h, llm);
+    expect(llm.calls.length).toBe(0);
+    expect((await draftById(d.id)).status).toBe('cancelled');
+    expect((await lastFlorence()).body).toBe('Stopped. Nothing was sent to Dr. Kwame Osei.');
+    expect(await dispatchDue(db, h, new Date(Date.now() + 365 * 86400_000), (tx) => new SimulatedOffice(tx))).toBe(0);
+  });
+
+  it('"undo" works even while florence is backing off after a failed model call', async () => {
+    const d = await withOnePendingDraft();
+    await executeTool(ctxFor('yes'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
+    await db.update(households).set({ lastTurnFailedAt: new Date() }).where(eq(households.id, h));
+    await say("don't send");
+    await processHousehold(db, h, modelDown(), { debounce: false });
+    expect((await draftById(d.id)).status).toBe('cancelled');
+  });
+
+  it('"undo" with two approved messages in their undo window does not guess', async () => {
+    const d = await withOnePendingDraft();
+    await executeTool(ctxFor('ask okafor about parking'), 'message_office', { candidateId: (await okaforCandidate()).id, body: 'do you have parking?' });
+    const okDraft = (await pending()).find((x) => x.id !== d.id)!;
+    expect((await executeTool(ctxFor('yes okafor'), 'approve_pending_draft', { draftId: okDraft.id, quote: 'yes' })).ok).toBe(true);
+    expect((await executeTool(ctxFor('yes'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' })).ok).toBe(true);
+    await say('undo');
+    const llm = new FixtureLLM();
+    llm.turns.push(fixtureText('Which one should I stop, Dr. Okafor or Dr. Osei?'));
+    await runParentTurn(db, h, llm);
+    expect(llm.calls.length).toBe(1);
+    expect((await draftById(d.id)).status).toBe('approved');
+    expect((await draftById(okDraft.id)).status).toBe('approved');
+  });
+
+  for (const text of ['yes?', 'yes but change the phone number']) {
+    it(`"${text}" never takes the fast path`, async () => {
+      const d = await withOnePendingDraft();
+      await say(text);
+      const llm = new FixtureLLM();
+      llm.turns.push(fixtureText('What would you like me to change?'));
+      await runParentTurn(db, h, llm);
+      expect(llm.calls.length).toBe(1);
+      expect((await draftById(d.id)).status).toBe('pending');
+    });
+  }
 });

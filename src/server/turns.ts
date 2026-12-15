@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { households, messages } from '@/db/schema';
-import { runParentTurn } from '@/agent/conversation';
+import { runParentTurn, tryFastPath } from '@/agent/conversation';
 import type { LLM, TurnRequest } from '@/agent/llm';
 import { tick } from '@/engine/tick';
 import { hit } from './limits';
@@ -110,7 +110,10 @@ export async function processHousehold(db: Db, h: string, rawLlm: LLM, opts: { d
       if (opts.debounce !== false) await waitForQuiet(db, h);
       await renew(db, h);
       const [hh] = await db.select({ f: households.lastTurnFailedAt }).from(households).where(eq(households.id, h));
-      if (hh?.f && Date.now() - hh.f.getTime() < RETRY_AFTER_FAIL_MS) break;
+      if (hh?.f && Date.now() - hh.f.getTime() < RETRY_AFTER_FAIL_MS) {
+        await tryFastPath(db, h); // backing off the model, but a plain yes/undo needs no model
+        break;
+      }
       try {
         await runParentTurn(db, h, llm); // if more texts arrived mid-turn, it bows out and we go again with all of them
         await db.update(households).set({ lastTurnFailedAt: null }).where(eq(households.id, h));
