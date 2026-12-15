@@ -56,7 +56,7 @@ const requireQuote = (ctx: ToolContext, quote: string) => {
 
 // Allowlist, not a denylist: the WHOLE message must be a plain yes. Anything else goes back to Dana or the button.
 const YES = '(?:y|ya|yes|yeah|yep|yup|ok|okay|k|sure)';
-const DO = "(?:send it|send that|send|book it|approve it|approve|approved|go ahead|do it|sounds good|please do|perfect|that's fine|thats fine)";
+const DO = "(?:send it|send that|book it|approve it|approve|approved|go ahead|do it|sounds good|please do|perfect|that's fine|thats fine)";
 const CLEAR_YES = new RegExp(`^(?:${YES}(?: ${YES})*(?: ${DO})?|${DO})(?: please| thanks| thank you| ty)?$`);
 /** A text approval needs a plain yes from Dana, with nothing else in what she sent. */
 const requireClearYes = (ctx: ToolContext, text = norm(ctx.parentText)) => {
@@ -69,7 +69,10 @@ const nameWords = (label: string) =>
   norm(label)
     .split(' ')
     .filter((w) => w.length > 1);
-const FILLER = new Set(['the', 'one', 'to', 'for', 'message', 'msg', 'booking', 'request', 'office', 'dr', 's', 'that', 'a', 'and']);
+// Kept tiny on purpose: anything else Dana writes must itself be a plain yes, or it isn't an approval.
+const FILLER = new Set(['the', 'one', 'dr']);
+// Generic words that appear in office names and must never count as naming one.
+const GENERIC = new Set(['dr', 'pediatric', 'neurology', 'neuro', 'child', 'children', 'childrens', "children's", 'of', 'the', 'and', 'group', 'center', 'specialty', 'family', 'associates', 'east', 'bay']);
 
 /**
  * Which waiting draft Dana's yes is for. With one waiting, a plain yes. With several, she must name exactly one
@@ -77,13 +80,18 @@ const FILLER = new Set(['the', 'one', 'to', 'for', 'message', 'msg', 'booking', 
  */
 const pickApproved = (ctx: ToolContext, pend: Draft[]): Draft => {
   const words = norm(ctx.parentText).split(' ');
-  const named = pend.filter((d) => nameWords(d.recipientLabel).some((w) => !FILLER.has(w) && words.includes(w)));
+  const matched = (d: Draft) => nameWords(d.recipientLabel).filter((w) => !GENERIC.has(w) && words.includes(w));
+  const named = pend.filter((d) => matched(d).length > 0);
   if (pend.length > 1 && named.length !== 1)
     throw new ToolRefusal(`ambiguous: ${pend.length} drafts are waiting. ask dana which one (name the recipients).`);
   const d = pend.length === 1 ? pend[0] : named[0];
   if (named.length && named[0].id !== d.id) throw new ToolRefusal('she named a different office than the one waiting');
-  const strip = new Set([...nameWords(d.recipientLabel), ...FILLER]);
-  requireClearYes(ctx, words.filter((w) => !strip.has(w)).join(' '));
+  // Remove only the name words she actually used (+ "the"/"one"/"dr"); the rest must be a plain yes.
+  // "send the okafor one" -> "send" (ok, she named it); "send a message to okafor" -> "send a message to" (not a yes).
+  const strip = new Set([...matched(d), ...FILLER]);
+  const rest = words.filter((w) => !strip.has(w)).join(' ');
+  if (named.length && rest === 'send' && !ctx.parentText.includes('?')) return d;
+  requireClearYes(ctx, rest);
   return d;
 };
 

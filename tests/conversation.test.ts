@@ -110,6 +110,10 @@ describe('text approvals', () => {
     expect((await pending()).map((x) => x.id)).toEqual([d.id]);
     const notYes = await executeTool(ctxFor('osei maybe later'), 'approve_pending_draft', { draftId: d.id, quote: 'osei' });
     expect(notYes.ok).toBe(false);
+    for (const t of ['send a message to osei', 'ask osei about parking', 'osei?', 'yes osei and tell them about his meds']) {
+      const r2 = await executeTool(ctxFor(t), 'approve_pending_draft', { draftId: d.id, quote: t.split(' ')[0].replace('?', '') });
+      expect(r2.ok, t).toBe(false);
+    }
   });
 
   it('anything needing approval is texted to Dana with the exact message and what it shares', async () => {
