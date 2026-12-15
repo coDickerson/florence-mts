@@ -1,12 +1,25 @@
 'use client';
-import { useLayoutEffect, useRef } from 'react';
+import { Fragment, useLayoutEffect, useRef } from 'react';
 import type { CandidateView, DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
 import { DraftCard } from './DraftCard';
 import { UndoBar } from './UndoBar';
 
+/** iMessage-style time header: "Today 4:52 PM", "Yesterday 9:30 AM", "Tuesday 9:30 AM", "Tue, Dec 15 at 9:30 AM". */
+function stamp(at: Date, now: Date): [string, string] {
+  const time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  if (days <= 0) return ['Today', time];
+  if (days === 1) return ['Yesterday', time];
+  if (days < 7) return [at.toLocaleDateString('en-US', { weekday: 'long' }), time];
+  return [at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), `at ${time}`];
+}
+const GAP_MS = 60 * 60_000; // a new header after an hour of case time
+
 export function Thread({
+  now,
   messages,
   pending,
   drafts,
@@ -23,6 +36,8 @@ export function Thread({
   onUndo,
   booked = [],
 }: {
+  /** Case clock now (ISO), for Today / Yesterday. */
+  now: string;
   messages: MsgView[];
   pending: Extract<QueueItem, { kind: 'message' }>[];
   drafts: DraftView[];
@@ -66,11 +81,7 @@ export function Thread({
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      <p className="mb-3 text-center text-[0.75rem] text-muted">
-        <span className="font-semibold">iMessage</span>
-        <br />
-        Today
-      </p>
+      <p className="mb-1 text-center text-[0.75rem] font-semibold text-muted">iMessage</p>
       <p className="mx-auto mb-3 max-w-[18rem] text-center text-[0.75rem] leading-snug text-muted">
         Demo: time runs 60× faster, so offices answer within minutes. &ldquo;Demo controls&rdquo; below can skip ahead or let you play an office.
       </p>
@@ -80,7 +91,20 @@ export function Thread({
           const next = visible[i + 1];
           const tail = !next ? !(who === 'dana' && pending.length) : (next.author === 'dana' ? 'dana' : 'florence') !== who;
           const lastDana = who === 'dana' && !pending.length && !visible.slice(i + 1).some((x) => x.author === 'dana');
-          return <MessageBubble key={m.seq} author={who} body={m.body} tail={tail} receipt={lastDana ? (next ? 'Read' : 'Delivered') : undefined} />;
+          const prev = visible[i - 1];
+          const at = new Date(m.simAt);
+          const header = !prev || at.getTime() - new Date(prev.simAt).getTime() >= GAP_MS;
+          const [d, t] = stamp(at, new Date(now));
+          return (
+            <Fragment key={m.seq}>
+              {header && (
+                <li aria-hidden className="mb-1 mt-3 list-none text-center text-[0.75rem] text-muted">
+                  <span className="font-semibold">{d}</span> {t}
+                </li>
+              )}
+              <MessageBubble author={who} body={m.body} tail={tail} receipt={lastDana ? (next ? 'Read' : 'Delivered') : undefined} />
+            </Fragment>
+          );
         })}
         {pending.map((p, i) => (
           <MessageBubble

@@ -39,6 +39,8 @@ export interface MsgView {
   author: 'dana' | 'florence' | 'office';
   body: string;
   createdAt: string; // ISO
+  /** When it happened on the case clock (moves with the 60× demo speed and skip-ahead). */
+  simAt: string;
   quickReplies?: { label: string; action: QuickAction }[];
 }
 

@@ -116,6 +116,7 @@ export default function Home() {
 
       <main className="flex min-h-0 flex-1 flex-col">
         <Thread
+          now={sync.simNow ?? new Date().toISOString()}
           messages={sync.messages}
           pending={pending}
           drafts={sync.drafts}

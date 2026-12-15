@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { households } from '@/db/schema';
+import { eventLog, households } from '@/db/schema';
 import { err, getLLM, route } from '@/server/http';
 import { resetHousehold } from '@/server/session';
 import { processHousehold } from '@/server/turns';
@@ -19,6 +19,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
         .update(households)
         .set({ simClockOffsetMs: sql`${households.simClockOffsetMs} + ${input.hours * 3600_000}` })
         .where(eq(households.id, h));
+      // Logged so every message's case time can be reconstructed (timestamps in the thread).
+      await db.insert(eventLog).values({ householdId: h, type: 'fast_forward', data: { ms: input.hours * 3600_000 } });
       await processHousehold(db, h, getLLM(), { debounce: false, waitMs: 25_000 }); // advance now so the effect is visible
       return NextResponse.json({ ok: true });
     });

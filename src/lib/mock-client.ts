@@ -76,13 +76,14 @@ function seedCandidates(): CandidateView[] {
   ];
 }
 
-function add(s: State, m: Omit<MsgView, 'seq' | 'id' | 'createdAt' | 'thread'> & { thread?: MsgView['thread'] }): MsgView {
+function add(s: State, m: Omit<MsgView, 'seq' | 'id' | 'createdAt' | 'simAt' | 'thread'> & { thread?: MsgView['thread'] }): MsgView {
   const msg: MsgView = {
     thread: 'parent',
     ...m,
     seq: ++s.seq,
     id: `m${s.seq}`,
     createdAt: new Date(s.now).toISOString(),
+    simAt: new Date(s.now).toISOString(),
   };
   s.messages.push(msg);
   return msg;

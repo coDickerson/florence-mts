@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm';
 import type { Db } from '@/db/client';
-import { approvals, candidates, criterionChecks, drafts, ledgerEntries, messages, outbox, providers } from '@/db/schema';
+import { approvals, candidates, criterionChecks, drafts, eventLog, households, ledgerEntries, messages, outbox, providers } from '@/db/schema';
 import { UNDO_WINDOW_MS } from '@/domain/drafts';
 import { checkById, selectChecks } from '@/domain/checks';
 import { getRecord } from '@/domain/memory';
-import { simNow } from '@/domain/clock';
+import { caseTimeAt, simNow } from '@/domain/clock';
 import type { CandidateView, DraftView, LedgerEntryView, MsgView, SyncRes } from '@/lib/api-types';
 import { isBusy } from './turns';
 
@@ -55,6 +55,16 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
     .orderBy(desc(messages.seq))
     .limit(1);
 
+  const [hh] = await db.select({ createdAt: households.createdAt, offset: households.simClockOffsetMs }).from(households).where(eq(households.id, h));
+  const skips = await db
+    .select({ at: eventLog.createdAt, data: eventLog.data })
+    .from(eventLog)
+    .where(and(eq(eventLog.householdId, h), eq(eventLog.type, 'fast_forward')));
+  const simAt = caseTimeAt(
+    hh.createdAt,
+    Number(hh.offset),
+    skips.map((s) => ({ at: s.at, ms: Number((s.data as { ms?: number }).ms ?? 0) })),
+  );
   const messagesOut: MsgView[] = msgs.map(({ m, providerName }) => ({
     seq: m.seq,
     id: m.id,
@@ -64,6 +74,7 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
     author: m.author as MsgView['author'],
     body: m.body,
     createdAt: m.createdAt.toISOString(),
+    simAt: simAt(m.createdAt).toISOString(),
     quickReplies: (m.meta as { quickReplies?: MsgView['quickReplies'] } | null)?.quickReplies,
   }));
   // Approved messages still held in the outbox can be undone until 30 real seconds after approval.
