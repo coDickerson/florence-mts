@@ -12,11 +12,12 @@ import {
   retry,
   type QueueItem,
 } from '@/lib/offlineQueue';
-import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
+import type { MsgView, QuickAction } from '@/lib/api-types';
 import { api } from '@/lib/client';
 import { Thread } from '@/components/Thread';
 import { Composer } from '@/components/Composer';
 import { CaseSheet } from '@/components/CaseSheet';
+import { Sheet } from '@/components/Sheet';
 import { LedgerSheet } from '@/components/LedgerSheet';
 import { DemoDrawer } from '@/components/DemoDrawer';
 import { StatusPill } from '@/components/StatusPill';
@@ -38,8 +39,8 @@ export default function Home() {
     () => navigator.onLine,
     () => true,
   );
-  const [sheet, setSheet] = useState<'case' | 'ledger' | 'demo' | null>(null);
-  const [notices, setNotices] = useState<Record<string, string>>({});
+  const [sheet, setSheet] = useState<'contact' | 'case' | 'ledger' | 'demo' | null>(null);
+  const [, setNotices] = useState<Record<string, string>>({});
   const [usedQuick, setUsedQuick] = useState<Set<number>>(new Set());
   const { refresh, messages } = sync;
 
@@ -83,30 +84,22 @@ export default function Home() {
     if (a.type === 'reply') enqueueMessage(a.text);
     else enqueueAction({ op: 'reject', draftId: a.draftId });
   };
-  const clearNotice = (id: string) =>
-    setNotices((n) => {
-      const next = { ...n };
-      delete next[id];
-      return next;
-    });
-
   return (
     <div className="mx-auto flex h-dvh w-full max-w-[30rem] flex-col bg-canvas sm:border-x sm:border-line">
       <header className="sticky top-0 z-10 grid grid-cols-[1fr_auto_1fr] items-center border-b border-line bg-bar px-1 pb-1.5 pt-2 backdrop-blur-xl">
-        <button type="button" className="ios-link justify-self-start" onClick={() => setSheet('case')}>
-          <span aria-hidden="true">‹ </span>Search
-        </button>
-        <div className="flex flex-col items-center">
+        <span aria-hidden="true" className="ios-link justify-self-start text-[1.5rem] leading-none">
+          ‹
+        </span>
+        {/* Like iMessage: tap the contact to see their details. */}
+        <button type="button" className="flex flex-col items-center" onClick={() => setSheet('contact')} aria-label="florence: search status and what was sent">
           <span className="avatar" aria-hidden="true">
             f
           </span>
           <h1 className="mt-1 text-[0.75rem] font-normal text-ink">
             florence<span aria-hidden="true" className="text-muted"> ›</span>
           </h1>
-        </div>
-        <button type="button" className="ios-link justify-self-end" onClick={() => setSheet('ledger')}>
-          Sent<span className="sr-only"> in your name</span>
         </button>
+        <span />
         {sync.reconnecting && (
           <div role="status" className="col-span-3 mt-1 text-center">
             <StatusPill tone="warn">Reconnecting…</StatusPill>
@@ -120,36 +113,11 @@ export default function Home() {
           messages={sync.messages}
           pending={pending}
           drafts={sync.drafts}
-          queue={items}
-          notices={notices}
           busy={sync.busy}
           announcement={sync.announcement}
           usedQuick={usedQuick}
           onQuick={onQuick}
           onRetry={retry}
-          onApprove={(d: DraftView) => {
-            clearNotice(d.id);
-            enqueueAction({ op: 'approve', draftId: d.id, version: d.version, bodyHash: d.bodyHash });
-          }}
-          onReject={(d: DraftView) => {
-            clearNotice(d.id);
-            enqueueAction({ op: 'reject', draftId: d.id });
-          }}
-          booked={sync.candidates.filter((c) => c.state === 'booked')}
-          onUndo={async (d: DraftView) => {
-            clearNotice(d.id);
-            try {
-              const r = await api.undo(d.id);
-              setNotices((n) => ({ ...n, [d.id]: r.ok ? 'Undone. Nothing was sent.' : (r.message ?? 'Too late, that already went out.') }));
-            } catch {
-              setNotices((n) => ({ ...n, [d.id]: "Couldn't reach florence to undo. Check the Sent list in a moment." }));
-            }
-            refresh();
-          }}
-          onEdit={(d: DraftView, body: string) => {
-            clearNotice(d.id);
-            enqueueAction({ op: 'edit', draftId: d.id, version: d.version, body });
-          }}
         />
       </main>
 
@@ -167,6 +135,26 @@ export default function Home() {
         </p>
       </footer>
 
+      <Sheet open={sheet === 'contact'} onClose={() => setSheet(null)} title="florence">
+        <div className="flex flex-col items-center pb-4">
+          <span className="avatar !h-16 !w-16 !text-[1.75rem]" aria-hidden="true">
+            f
+          </span>
+          <p className="mt-2 text-[0.9375rem] text-muted">Finding Leo a neurologist</p>
+        </div>
+        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+          <li>
+            <button type="button" className="flex min-h-[2.75rem] w-full items-center justify-between px-4 py-3 text-left" onClick={() => setSheet('case')}>
+              Search status<span aria-hidden="true" className="text-muted">›</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="flex min-h-[2.75rem] w-full items-center justify-between px-4 py-3 text-left" onClick={() => setSheet('ledger')}>
+              Sent in your name<span aria-hidden="true" className="text-muted">›</span>
+            </button>
+          </li>
+        </ul>
+      </Sheet>
       <CaseSheet open={sheet === 'case'} onClose={() => setSheet(null)} candidates={sync.candidates} messages={sync.messages} />
       <LedgerSheet open={sheet === 'ledger'} onClose={() => setSheet(null)} />
       <DemoDrawer

@@ -1,6 +1,6 @@
 'use client';
 import { Fragment, useLayoutEffect, useRef } from 'react';
-import type { CandidateView, DraftView, MsgView, QuickAction } from '@/lib/api-types';
+import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
 
@@ -21,36 +21,22 @@ export function Thread({
   messages,
   pending,
   drafts,
-  queue,
-  notices,
   busy,
   announcement,
   usedQuick,
   onQuick,
   onRetry,
-  onApprove,
-  onReject,
-  onEdit,
-  onUndo,
-  booked = [],
 }: {
   /** Case clock now (ISO), for Today / Yesterday. */
   now: string;
   messages: MsgView[];
   pending: Extract<QueueItem, { kind: 'message' }>[];
   drafts: DraftView[];
-  queue: QueueItem[];
-  notices: Record<string, string>;
   busy: boolean;
   announcement: string;
   usedQuick: Set<number>;
   onQuick: (msg: MsgView, a: QuickAction, label: string) => void;
   onRetry: (id: string) => void;
-  onApprove: (d: DraftView) => void;
-  onReject: (d: DraftView) => void;
-  onEdit: (d: DraftView, body: string) => void;
-  onUndo: (d: DraftView) => void;
-  booked?: CandidateView[];
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
