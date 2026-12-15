@@ -157,7 +157,10 @@ export const TOOLS: Record<string, ToolDef> = {
       if (d.contentAt > ctx.parentSentAt)
         throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
       const now = await simNow(ctx.db, ctx.householdId);
-      return approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
+      const r = await approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
+      return r.ok
+        ? { ...r, to: d.recipientLabel, sending: 'not sent yet: it goes out in 30 seconds; she can tap Undo until then. say that, not "sent".' }
+        : r;
     },
   },
   reject_draft: {
