@@ -318,7 +318,7 @@ async function evaluate(db: Db, h: string, candidateId: string) {
   if (slotVal?.waitlistWeeks && !offered) {
     return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (can see Leo, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
   }
-  const ref = needsReferral ? ' — needs a referral from his pcp first' : '';
+  const ref = needsReferral ? ' — needs a referral from his PCP first' : '';
   if (offered || slotVal?.days != null) {
     return {
       state: 'slot_offered',

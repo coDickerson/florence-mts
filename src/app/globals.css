@@ -70,6 +70,11 @@ body {
   }
 }
 
+/* The message box's rounded pill already shows focus (focus-within ring); no second box inside it. */
+#composer:focus-visible {
+  outline: none;
+}
+
 .btn {
   min-height: 2.75rem;
   min-width: 2.75rem;

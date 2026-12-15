@@ -112,7 +112,7 @@ describe('digest', () => {
       { kind: 'fit', text: 'dr. a: mon jan 4, 9:30am, 1.8 mi' },
       { kind: 'out', text: 'dr. b (evaluations only, no ongoing care)' },
       { kind: 'alert', text: 'heads up: injection' },
-      { kind: 'fit', text: 'dr. c: fri jan 1 — needs a referral from his pcp first' },
+      { kind: 'fit', text: 'dr. c: fri jan 1 — needs a referral from his PCP first' },
     ]);
     expect(text.indexOf('heads up')).toBe(0);
     expect(text).toMatch(/2 offices confirmed/);
