@@ -13,6 +13,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
   const { action } = await ctx.params;
   if (action === 'fast-forward') {
     return route(req, FF, async ({ db, h, input }) => {
+      // Make sure outreach has gone out first, so skipping ahead always has replies to show.
+      await processHousehold(db, h, getLLM(), { debounce: false, waitMs: 25_000 });
       await db
         .update(households)
         .set({ simClockOffsetMs: sql`${households.simClockOffsetMs} + ${input.hours * 3600_000}` })
