@@ -5,12 +5,12 @@ import { approveDraft, cancelDraft, editDraft, PolicyError, rejectDraft } from '
 import { err, route } from '@/server/http';
 
 const MESSAGES: Record<string, string> = {
-  not_found: "i can't find that draft.",
-  not_pending: 'that one was already handled.',
-  already_sent: 'that already went out.',
-  stale_version: "that draft changed since you saw it — here's the latest.",
-  hash_mismatch: "that draft changed since you saw it — here's the latest.",
-  expired: "that draft expired, so i didn't send it. ask me if you still want it.",
+  not_found: "I can't find that draft.",
+  not_pending: 'That one was already handled.',
+  already_sent: 'That already went out.',
+  stale_version: "That draft changed since you saw it — here's the latest.",
+  hash_mismatch: "That draft changed since you saw it — here's the latest.",
+  expired: "That draft expired, so i didn't send it. ask me if you still want it.",
 };
 const Approve = z.object({ version: z.number().int().positive(), bodyHash: z.string().length(64) }).strict();
 const Edit = z.object({ version: z.number().int().positive(), body: z.string().trim().min(1).max(3000) }).strict();
@@ -32,7 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; ac
       // Undo: only possible while it's still held in the outbox.
       const r = await cancelDraft(db, h, id, now);
       return NextResponse.json(
-        r.ok ? { ok: true } : { ok: false, reason: r.reason, message: r.alreadySent ? 'too late, that already went out.' : MESSAGES[r.reason] },
+        r.ok ? { ok: true } : { ok: false, reason: r.reason, message: r.alreadySent ? 'Too late, that already went out.' : MESSAGES[r.reason] },
       );
     }
     if (action === 'reject') {
@@ -43,7 +43,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; ac
       await editDraft(db, h, id, input.body as string, input.version as number, now);
       return NextResponse.json({ ok: true });
     } catch (e) {
-      if (e instanceof PolicyError) return NextResponse.json({ ok: false, reason: e.code, message: MESSAGES[e.code] ?? 'that can’t be edited now.' });
+      if (e instanceof PolicyError) return NextResponse.json({ ok: false, reason: e.code, message: MESSAGES[e.code] ?? 'That can’t be edited now.' });
       throw e;
     }
   });

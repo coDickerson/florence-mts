@@ -22,7 +22,7 @@ const INJECTION_RE = /ignore (?:all |your |any )?(?:previous |prior )?instructio
 
 /** One thing to tell Dana; grouped into a single short text per tick. */
 /** `key` = the office an outcome is about; only its latest outcome in a tick is shown (no "fits" + "conflicting" for the same office). */
-export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string; chip?: string; key?: string };
+export type Note = { kind: 'alert' | 'fit' | 'backup' | 'out' | 'other'; text: string; key?: string };
 
 export function latestPerOffice(notes: Note[]): Note[] {
   const lastIdx = new Map<string, number>();
@@ -30,26 +30,20 @@ export function latestPerOffice(notes: Note[]): Note[] {
   return notes.filter((n, i) => !n.key || lastIdx.get(n.key) === i);
 }
 
-/** Tap-to-reply suggestions for a digest: one per office she could book, plus a way to ask for more. */
-export function digestChips(notes: Note[]) {
-  const chips = notes.filter((n) => n.kind === 'fit' && n.chip).slice(0, 3).map((n) => n.chip!);
-  if (!chips.length) return [];
-  return [...chips.map((c) => `book ${c}`), ...(chips.length > 1 ? ['compare them'] : ['tell me more'])].map((t) => ({ label: t, action: { type: 'reply' as const, text: t } }));
-}
 
-const MUSTS_TEXT = 'new patients, your plan, his age, ongoing epilepsy care';
+const MUSTS_TEXT = 'new patients, your plan, his age, and ongoing epilepsy care';
 
 /** Groups a tick's notes into one text: alerts first, then the shortlist, then backups/ruled out, at most one question. */
 export function renderDigest(notes: Note[]): string {
   const of = (k: Note['kind']) => notes.filter((n) => n.kind === k && n.text).map((n) => n.text);
   const parts: string[] = [...of('alert')];
   const fits = of('fit');
-  if (fits.length === 1) parts.push(`good news: confirmed with their office (${MUSTS_TEXT}):\n- ${fits[0]}`);
-  if (fits.length > 1) parts.push(`${fits.length} offices confirmed they can see leo (${MUSTS_TEXT}):\n${fits.map((f) => `- ${f}`).join('\n')}`);
-  if (of('backup').length) parts.push(`backup: ${of('backup').join('; ')}.`);
-  if (of('out').length) parts.push(`ruled out: ${of('out').join('; ')}.`);
+  if (fits.length === 1) parts.push(`Good news: one office confirmed it can see Leo (${MUSTS_TEXT}):\n- ${fits[0]}`);
+  if (fits.length > 1) parts.push(`${fits.length} offices confirmed they can see Leo (${MUSTS_TEXT}):\n${fits.map((f) => `- ${f}`).join('\n')}`);
+  if (of('backup').length) parts.push(`Backup: ${of('backup').join('; ')}.`);
+  if (of('out').length) parts.push(`Ruled out: ${of('out').join('; ')}.`);
   parts.push(...of('other'));
-  if (fits.length) parts.push(fits.length === 1 ? 'want me to book it?' : 'want me to book one? just say which.');
+  if (fits.length) parts.push(fits.length === 1 ? 'Would you like me to book it?' : 'Would you like me to book one? Just tell me which.');
   return parts.join('\n\n');
 }
 
@@ -109,7 +103,7 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
   }
 
   const expired = await expireDrafts(db, householdId, now);
-  if (expired.length) digest.push({ kind: 'other', text: `a draft waiting on you expired, so i didn't send it. ask me if you still want it.` });
+  if (expired.length) digest.push({ kind: 'other', text: `A message waiting for your approval expired, so I didn't send it. Let me know if you still want it.` });
 
   if (cs.status === 'active') {
     const sca = await maybeDraftSca(db, householdId, cs.id, record, now);
@@ -123,7 +117,7 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       direction: 'out',
       author: 'florence',
       body: renderDigest(latestPerOffice(digest)),
-      meta: { kind: 'digest', quickReplies: digestChips(latestPerOffice(digest)) },
+      meta: { kind: 'digest' },
     });
   }
   return { digest: digest.map((n) => n.text) };
@@ -218,11 +212,11 @@ async function handleOfficeReply(
   const notes: Note[] = [];
   if (reading.unrelated) {
     await db.insert(eventLog).values({ householdId: h, type: 'office_reply_unrelated', data: { messageId: m.id } });
-    return [{ kind: 'other', text: `${short}'s office sent something that doesn't look like a reply about leo. i set it aside.` }];
+    return [{ kind: 'other', text: `${short}'s office sent something that doesn't look like a reply about Leo, so I set it aside.` }];
   }
   const injected = INJECTION_RE.test(m.body);
   if (injected) {
-    notes.push({ kind: 'alert', text: `heads up: ${short}'s reply included instructions aimed at an ai. i ignored them and nothing was sent.` });
+    notes.push({ kind: 'alert', text: `Heads up: ${short}'s reply included instructions aimed at an AI. I ignored them, and nothing was sent.` });
     await db.insert(eventLog).values({ householdId: h, type: 'office_injection_flagged', data: { messageId: m.id } });
   }
   for (const f of reading.findings) {
@@ -253,11 +247,11 @@ async function handleOfficeReply(
           authoredBy: 'template',
           now,
         });
-        notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. that's leo's info, so it's your call — the draft is below.` });
+        notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. That's Leo's information, so it's your call. The message is below for your approval.` });
       }
     }
     if (reading.requestsInfo.includes('records'))
-      notes.push({ kind: 'alert', text: `${short}'s office asked for records. i don't send records without you; tell me if you want to.` });
+      notes.push({ kind: 'alert', text: `${short}'s office asked for records. I don't send records without your say-so; let me know if you'd like me to.` });
   }
 
   // Re-evaluate the candidate from confirmed/refuted evidence only.
@@ -265,7 +259,7 @@ async function handleOfficeReply(
   if (cand.c.state === 'booking_requested' && reading.bookingConfirmed) {
     await moveTo(db, h, cand.c.id, 'booked');
     await db.update(careCases).set({ status: 'booked' }).where(eq(careCases.id, caseId));
-    notes.push({ kind: 'alert', text: `booked: ${short} confirmed leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. i'll keep the details in your record.` });
+    notes.push({ kind: 'alert', text: `Booked: ${short} confirmed Leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. I've saved the details, and you can add it to your calendar below.` });
     return notes;
   }
   if (outcome.state && outcome.state !== cand.c.state) {
@@ -273,7 +267,7 @@ async function handleOfficeReply(
     if (moved) notes.push({ ...outcome.note(short, reading.offeredSlot, cand.distanceMi), key: cand.c.id });
   }
   if (outcome.conflict) {
-    notes.push({ kind: 'other', key: cand.c.id, text: `${short}'s office gave conflicting answers about ${outcome.conflict}. i'm not counting them until they clarify.` });
+    notes.push({ kind: 'other', key: cand.c.id, text: `${short}'s office gave conflicting answers about ${outcome.conflict}. I'm not counting them until they clarify.` });
   }
   return notes;
 }
@@ -317,13 +311,13 @@ async function evaluate(db: Db, h: string, candidateId: string) {
     return { conflict: LABEL[conflict], state: ['eligible', 'slot_offered', 'waitlisted'].includes(cand?.state ?? '') ? 'awaiting_reply' : undefined, note: none } satisfies Out;
   if (!allConfirmed) return { note: none } satisfies Out;
   if (slotVal?.waitlistWeeks && !offered) {
-    return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (can see leo, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
+    return { state: 'waitlisted', note: (n) => ({ kind: 'backup', text: `${n} (can see Leo, waitlist ~${slotVal.waitlistWeeks} weeks)` }) } satisfies Out;
   }
   const ref = needsReferral ? ' — needs a referral from his pcp first' : '';
   if (offered || slotVal?.days != null) {
     return {
       state: 'slot_offered',
-      note: (n, s, d) => ({ kind: 'fit', text: `${n}: ${s ?? offered ?? `opening in ~${slotVal?.days} days`}${mi(d)}${ref}`, chip: n.split(' ').pop() }),
+      note: (n, s, d) => ({ kind: 'fit', text: `${n}: ${s ?? offered ?? `opening in ~${slotVal?.days} days`}${mi(d)}${ref}` }),
     } satisfies Out;
   }
   return { state: 'eligible', note: (n, _s, d) => ({ kind: 'fit', text: `${n}: no specific time yet${mi(d)}${ref}` }) } satisfies Out;
@@ -362,20 +356,20 @@ async function followUps(db: Db, h: string, caseId: string, r: HouseholdRecord, 
   return lines;
 }
 
-export const shortName = (full: string) => full.split(',')[0].trim().toLowerCase();
+export const shortName = (full: string) => full.split(',')[0].trim();
 
 const LABEL: Record<string, string> = {
   'base.accepting_new': 'taking new patients',
   'base.takes_plan': 'taking your plan',
-  'base.sees_age': "seeing kids leo's age",
+  'base.sees_age': "seeing kids Leo's age",
   'base.ongoing_care': 'ongoing epilepsy care',
 };
 const REFUTED_SHORT: Record<string, string> = {
   'base.accepting_new': 'not taking new patients',
   'base.takes_plan': "office says they don't take your plan",
-  'base.sees_age': "doesn't see kids leo's age",
+  'base.sees_age': "doesn't see kids Leo's age",
   'base.ongoing_care': 'evaluations only, no ongoing care',
 };
 
 const humanField = (f: string) =>
-  ({ child_name: "leo's name", dob: 'his date of birth', member_id: 'his member id', address: 'your address', guardian_contact: 'your contact info' })[f] ?? f;
+  ({ child_name: "Leo's name", dob: 'his date of birth', member_id: 'his member ID', address: 'your address', guardian_contact: 'your contact info' })[f] ?? f;

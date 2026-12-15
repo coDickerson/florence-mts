@@ -29,10 +29,10 @@ export function DraftCard({
   return (
     <section aria-labelledby={`d-${draft.id}`} className="rounded-2xl border border-line bg-surface p-4">
       <h3 id={`d-${draft.id}`} className="text-[1.0625rem] font-semibold">
-        needs your ok
+        Needs your approval
       </h3>
       <p className="mt-1 text-[0.9375rem] text-muted">
-        to: <span className="text-ink">{draft.recipientName}</span>
+        To: <span className="text-ink">{draft.recipientName}</span>
       </p>
 
       {editing ? (
@@ -75,7 +75,7 @@ export function DraftCard({
         <>
           <blockquote className="mt-2 whitespace-pre-wrap rounded-xl bg-canvas p-3 text-[1rem] leading-relaxed">{draft.body}</blockquote>
           <p className="mt-2 text-[0.9375rem]">
-            <span className="text-muted">shares: </span>
+            <span className="text-muted">Shares: </span>
             {draft.disclosed.length ? draft.disclosed.join(', ') : 'no info about Leo'}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">

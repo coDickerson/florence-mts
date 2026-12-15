@@ -5,9 +5,9 @@ import { fmtTime, plainState } from '@/lib/format';
 import { Sheet } from './Sheet';
 
 const BADGE: Record<CheckView['status'], { text: string; cls: string }> = {
-  confirmed: { text: '✓ confirmed by office', cls: 'text-ok' },
+  confirmed: { text: '✓ Confirmed by office', cls: 'text-ok' },
   refuted: { text: '✗ office said no', cls: 'text-bad' },
-  claimed: { text: 'listed, not verified', cls: 'text-warn' },
+  claimed: { text: 'Listed, not verified', cls: 'text-warn' },
   unknown: { text: 'not checked yet', cls: 'text-muted' },
   conflicting: { text: 'sources disagree', cls: 'text-warn' },
 };
@@ -60,9 +60,9 @@ export function CaseSheet({
   messages: MsgView[];
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title="search status">
+    <Sheet open={open} onClose={onClose} title="Search status">
       {candidates.length === 0 ? (
-        <p className="text-muted">nothing yet. ask florence to start looking and the doctors will show up here.</p>
+        <p className="text-muted">Nothing yet. The offices florence contacts will show up here.</p>
       ) : (
         <ul className="flex flex-col gap-4">
           {candidates.map((c) => {

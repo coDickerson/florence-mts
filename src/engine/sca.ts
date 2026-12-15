@@ -73,5 +73,5 @@ export async function maybeDraftSca(db: Db, h: string, caseId: string, r: Househ
     now,
   });
   await db.update(careCases).set({ status: 'sca_pending' }).where(eq(careCases.id, caseId));
-  return `none of the in-network neurologists can see leo. i wrote a request asking your plan to cover an out-of-network specialist (a "single case agreement"), using the record of every office we tried as evidence. it's below for your ok.`;
+  return `None of the in-network neurologists can see Leo. I wrote a request asking your plan to cover an out-of-network specialist (a "single case agreement"), using the record of every office we contacted as evidence. It's below for your approval.`;
 }

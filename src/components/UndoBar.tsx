@@ -17,7 +17,7 @@ export function UndoBar({ draft, onUndo, notice }: { draft: DraftView; onUndo: (
       <p className="text-[0.9375rem]">
         {notice ?? (
           <>
-            sending to <span className="font-medium">{draft.recipientName.split(',')[0]}</span> in {left}s
+            Sending to <span className="font-medium">{draft.recipientName.split(',')[0]}</span> in {left}s
           </>
         )}
       </p>

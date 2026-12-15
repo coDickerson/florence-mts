@@ -23,7 +23,7 @@ Open it on a phone (or a narrow window). Then:
    - **Marsh**: never answers. Two follow-ups, then marked a dead end.
 3. Reply **"yes?"** or **"i guess"** to a draft. Not an approval. **"yes but change the phone"** → edit, not approval. Two drafts waiting + "yes" → florence asks which.
 4. Approve a card and hit **Undo** within 30 seconds: nothing is sent. Double-tap approve, approve an old version, go offline mid-send. Each is handled.
-5. Tap **book …**, approve, and once the office confirms, **Add to calendar** downloads an `.ics` with a day-before reminder.
+5. Reply the way a tired parent would ("the closest one", "book her", "the tuesday one"). florence resolves it from what it just showed you, or asks which if it's ambiguous. Approve, and once the office confirms, **Add to calendar** downloads an `.ics` with a day-before reminder.
 6. **Sent** (top right) shows every message sent in Dana's name: exact text, what it disclosed, and why it was allowed.
 7. **demo controls → reply as an office** to inject anything you like.
 

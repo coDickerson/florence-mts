@@ -72,7 +72,7 @@ export function Thread({
         Today
       </p>
       <p className="mx-auto mb-3 max-w-[18rem] text-center text-[0.75rem] leading-snug text-muted">
-        demo: time runs 60× faster, so offices answer within minutes. &ldquo;demo controls&rdquo; below skips ahead or lets you play an office.
+        Demo: time runs 60× faster, so offices answer within minutes. &ldquo;Demo controls&rdquo; below can skip ahead or let you play an office.
       </p>
       <ol className="flex flex-col" aria-label="conversation with florence">
         {visible.map((m, i) => {
@@ -132,10 +132,10 @@ export function Thread({
 
       {booked.map((c) => (
         <section key={c.id} aria-label="booked appointment" className="mt-3 rounded-2xl border border-line bg-surface p-4">
-          <p className="text-[0.8125rem] font-semibold uppercase tracking-wide text-ok">booked</p>
+          <p className="text-[0.8125rem] font-semibold uppercase tracking-wide text-ok">Booked</p>
           <p className="mt-1 text-[1.0625rem] font-semibold">{c.name.split(',')[0]}</p>
           <p className="text-[0.9375rem] text-muted">
-            {c.slot ?? 'time to be confirmed'} · {c.name.split(',').slice(1).join(',').trim()}
+            {c.slot ?? 'Time to be confirmed'} · {c.name.split(',').slice(1).join(',').trim()}
           </p>
           {c.slot && (
             <a href={`/api/calendar/${c.id}`} download className="ios-link mt-1 inline-flex items-center px-0 font-semibold">

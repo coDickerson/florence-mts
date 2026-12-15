@@ -47,7 +47,7 @@ function Body() {
 
 export function LedgerSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Sheet open={open} onClose={onClose} title="sent in your name">
+    <Sheet open={open} onClose={onClose} title="Sent in your name">
       {open && <Body />}
     </Sheet>
   );

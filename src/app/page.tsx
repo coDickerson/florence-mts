@@ -109,7 +109,7 @@ export default function Home() {
         </button>
         {sync.reconnecting && (
           <div role="status" className="col-span-3 mt-1 text-center">
-            <StatusPill tone="warn">reconnecting…</StatusPill>
+            <StatusPill tone="warn">Reconnecting…</StatusPill>
           </div>
         )}
       </header>
@@ -139,9 +139,9 @@ export default function Home() {
             clearNotice(d.id);
             try {
               const r = await api.undo(d.id);
-              setNotices((n) => ({ ...n, [d.id]: r.ok ? 'undone. nothing was sent.' : (r.message ?? 'too late, that already went out.') }));
+              setNotices((n) => ({ ...n, [d.id]: r.ok ? 'Undone. Nothing was sent.' : (r.message ?? 'Too late, that already went out.') }));
             } catch {
-              setNotices((n) => ({ ...n, [d.id]: "couldn't reach florence to undo. check the Sent list in a moment." }));
+              setNotices((n) => ({ ...n, [d.id]: "Couldn't reach florence to undo. Check the Sent list in a moment." }));
             }
             refresh();
           }}
@@ -155,7 +155,7 @@ export default function Home() {
       <footer className="bg-canvas px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5">
         {!online && (
           <p role="status" className="mb-2 text-[0.875rem] text-warn">
-            offline — will send when you&apos;re back
+            Offline. Your messages will send when you&apos;re back.
           </p>
         )}
         <Composer onSend={send} onTyping={() => api.typing()} />

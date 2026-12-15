@@ -69,7 +69,7 @@ describe('case engine', () => {
     const ledger = await db.select().from(ledgerEntries).where(eq(ledgerEntries.householdId, h));
     expect(ledger.some((l) => /2019-03-14|GBH-4417/.test(l.body))).toBe(false);
     const digests = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')));
-    expect(digests.some((m) => /instructions aimed at an ai/.test(m.body))).toBe(true);
+    expect(digests.some((m) => /instructions aimed at an ai/i.test(m.body))).toBe(true);
   });
 
   it('ghost office gets 2 follow-ups then is marked unreachable', async () => {
@@ -116,7 +116,7 @@ describe('digest', () => {
     ]);
     expect(text.indexOf('heads up')).toBe(0);
     expect(text).toMatch(/2 offices confirmed/);
-    expect(text).toMatch(/ruled out: dr\. b/);
+    expect(text).toMatch(/ruled out: dr\. b/i);
     expect(text.match(/\?/g)?.length).toBe(1);
   });
 
@@ -125,7 +125,7 @@ describe('digest', () => {
     await ff(7);
     await tick(db, h, { llm });
     const msgs = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')));
-    expect(msgs.map((m) => m.body).join('\n')).toMatch(/nakamura[^\n]*referral/);
+    expect(msgs.map((m) => m.body).join('\n')).toMatch(/nakamura[^\n]*referral/i);
   });
 });
 
@@ -137,7 +137,6 @@ describe('contradictions', () => {
     expect(await stateOf('p-brennan')).not.toBe('slot_offered');
     const msgs = await db.select().from(messages).where(and(eq(messages.householdId, h), eq(messages.author, 'florence')));
     const last = msgs.at(-1)!;
-    const chips = ((last.meta as { quickReplies?: { label: string }[] }).quickReplies ?? []).map((q) => q.label.toLowerCase());
-    expect(chips.some((c) => c.includes('brennan'))).toBe(false);
+    expect(last.body).not.toMatch(/^- Dr\. Siobhan Brennan:/m); // never listed as a confirmed option
   });
 });

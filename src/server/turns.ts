@@ -11,8 +11,8 @@ const QUIET_MS = 2_500; // a gap this long after Dana's last text (and no typing
 const MAX_WAIT_MS = 15_000; // never leave her hanging longer than this
 const MAX_TURNS = 4;
 const RETRY_AFTER_FAIL_MS = 20_000;
-export const FALLBACK = "got your message. i'm having trouble thinking right now; i'll answer as soon as i can.";
-const OUT_OF_BUDGET = "i've hit my limit for a bit, so i'll pick this back up shortly. nothing was sent.";
+export const FALLBACK = "Got your message. I'm having trouble on my end right now, and I'll answer as soon as I can.";
+const OUT_OF_BUDGET = "I've hit my usage limit for the moment, so I'll pick this back up shortly. Nothing was sent.";
 
 export class BudgetExceeded extends Error {}
 
