@@ -34,16 +34,18 @@ export function latestPerOffice(notes: Note[]): Note[] {
 const MUSTS_TEXT = 'new patients, your plan, his age, and ongoing epilepsy care';
 
 /** Groups a tick's notes into one text: alerts first, then the shortlist, then backups/ruled out, at most one question. */
-export function renderDigest(notes: Note[]): string {
+/** `booked`: Leo already has an appointment, so new matches are backups, not something to push her to book. */
+export function renderDigest(notes: Note[], booked = false): string {
   const of = (k: Note['kind']) => notes.filter((n) => n.kind === k && n.text).map((n) => n.text);
   const parts: string[] = [...of('alert')];
   const fits = of('fit');
-  if (fits.length === 1) parts.push(`Good news: one office confirmed it can see Leo (${MUSTS_TEXT}):\n- ${fits[0]}`);
-  if (fits.length > 1) parts.push(`${fits.length} offices confirmed they can see Leo (${MUSTS_TEXT}):\n${fits.map((f) => `- ${f}`).join('\n')}`);
+  if (booked && fits.length) parts.push(`Since Leo is booked, I'm just noting ${fits.length === 1 ? 'another office' : 'more offices'} that can see him, as a backup:\n${fits.map((f) => `- ${f}`).join('\n')}`);
+  else if (fits.length === 1) parts.push(`Good news: one office confirmed it can see Leo (${MUSTS_TEXT}):\n- ${fits[0]}`);
+  else if (fits.length > 1) parts.push(`${fits.length} offices confirmed they can see Leo (${MUSTS_TEXT}):\n${fits.map((f) => `- ${f}`).join('\n')}`);
   if (of('backup').length) parts.push(`Backup: ${of('backup').join('; ')}.`);
   if (of('out').length) parts.push(`Ruled out: ${of('out').join('; ')}.`);
   parts.push(...of('other'));
-  if (fits.length) parts.push(fits.length === 1 ? 'Would you like me to book it?' : 'Would you like me to book one? Just tell me which.');
+  if (fits.length && !booked) parts.push(fits.length === 1 ? 'Would you like me to book it?' : 'Would you like me to book one? Just tell me which.');
   return parts.join('\n\n');
 }
 
@@ -116,7 +118,10 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       thread: 'parent',
       direction: 'out',
       author: 'florence',
-      body: renderDigest(latestPerOffice(digest)),
+      body: renderDigest(
+        latestPerOffice(digest),
+        (await db.select({ id: candidates.id }).from(candidates).where(and(eq(candidates.householdId, householdId), eq(candidates.state, 'booked')))).length > 0,
+      ),
       meta: { kind: 'digest' },
     });
   }

@@ -120,6 +120,13 @@ describe('digest', () => {
     expect(text.match(/\?/g)?.length).toBe(1);
   });
 
+  it('once Leo is booked, new matches are backups and florence does not push another booking', async () => {
+    const { renderDigest } = await import('@/engine/tick');
+    const text = renderDigest([{ kind: 'alert', text: 'Booked: Dr. A confirmed.' }, { kind: 'fit', text: 'Dr. C: Thu Dec 24' }], true);
+    expect(text).toMatch(/backup/i);
+    expect(text).not.toMatch(/would you like me to book/i);
+  });
+
   it('referral requirement is surfaced with the slot', async () => {
     await tick(db, h, { llm });
     await ff(7);
