@@ -32,12 +32,12 @@ function Body() {
           </p>
           <blockquote className="mt-1 whitespace-pre-wrap text-[1rem] leading-relaxed">{e.body}</blockquote>
           <p className="mt-2 text-[0.9375rem]">
-            <span className="text-muted">shared: </span>
-            {e.disclosed.length ? e.disclosed.join(', ') : 'no info about Leo'}
+            <span className="text-muted">Shared: </span>
+            {e.disclosed.length ? e.disclosed.join(', ') : 'No info about Leo'}
           </p>
           <p className="text-[0.9375rem]">
-            <span className="text-muted">why it went out: </span>
-            {e.basis === 'approved' ? 'you approved' : 'general question, no info about Leo'}
+            <span className="text-muted">Why it went out: </span>
+            {e.basis === 'approved' ? 'You approved it' : 'General question with no info about Leo, sent automatically'}
           </p>
         </li>
       ))}

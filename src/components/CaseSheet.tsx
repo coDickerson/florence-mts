@@ -6,10 +6,10 @@ import { Sheet } from './Sheet';
 
 const BADGE: Record<CheckView['status'], { text: string; cls: string }> = {
   confirmed: { text: '✓ Confirmed by office', cls: 'text-ok' },
-  refuted: { text: '✗ office said no', cls: 'text-bad' },
+  refuted: { text: '✗ Office said no', cls: 'text-bad' },
   claimed: { text: 'Listed, not verified', cls: 'text-warn' },
-  unknown: { text: 'not checked yet', cls: 'text-muted' },
-  conflicting: { text: 'sources disagree', cls: 'text-warn' },
+  unknown: { text: 'Not checked yet', cls: 'text-muted' },
+  conflicting: { text: 'Sources disagree', cls: 'text-warn' },
 };
 
 function Check({ c }: { c: CheckView }) {
