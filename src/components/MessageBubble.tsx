@@ -1,5 +1,19 @@
 export type BubbleStatus = 'sending' | 'sent' | 'failed';
 
+// A calendar file florence sends shows as a tappable attachment, like iMessage shows a link.
+const CAL = /(\/api\/calendar\/[0-9a-f-]{36})/;
+function linkify(body: string) {
+  return body.split(CAL).map((part, i) =>
+    CAL.test(part) ? (
+      <a key={i} href={part} download className="font-semibold underline">
+        Leo&apos;s appointment.ics
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 export function MessageBubble({
   author,
   body,
@@ -24,7 +38,7 @@ export function MessageBubble({
     <li className={`flex flex-col ${mine ? 'items-end pr-1' : 'items-start pl-1'} ${tail ? 'mb-2' : 'mb-0.5'}`}>
       <span className="sr-only">{mine ? 'you said:' : 'florence said:'}</span>
       <p className={`bubble ${mine ? 'bubble-me' : 'bubble-them'} ${tail ? 'bubble-tail' : ''} ${status === 'sending' ? 'opacity-70' : ''}`}>
-        {body}
+        {linkify(body)}
       </p>
       {status === 'sending' && <span className="mt-0.5 px-1 text-[0.75rem] text-muted">Sending…</span>}
       {(status === 'sent' || receipt) && <span className="mt-0.5 px-1 text-[0.75rem] font-medium text-muted">{receipt ?? 'Delivered'}</span>}

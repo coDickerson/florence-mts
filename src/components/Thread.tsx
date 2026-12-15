@@ -3,8 +3,6 @@ import { Fragment, useLayoutEffect, useRef } from 'react';
 import type { CandidateView, DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
-import { DraftCard } from './DraftCard';
-import { UndoBar } from './UndoBar';
 
 /** iMessage-style time header: "Today 4:52 PM", "Yesterday 9:30 AM", "Tuesday 9:30 AM", "Tue, Dec 15 at 9:30 AM". */
 function stamp(at: Date, now: Date): [string, string] {
@@ -59,7 +57,6 @@ export function Thread({
   const pendingCount = pending.length;
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
   const pendingDrafts = drafts.filter((d) => d.status === 'pending');
-  const heldDrafts = drafts.filter((d) => d.status === 'approved' && d.undoUntil);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -94,7 +91,7 @@ export function Thread({
           const prev = visible[i - 1];
           const at = new Date(m.simAt);
           const header = !prev || at.getTime() - new Date(prev.simAt).getTime() >= GAP_MS;
-          const [d, t] = stamp(at, new Date(now));
+          const [d, t] = stamp(at, now ? new Date(now) : at);
           return (
             <Fragment key={m.seq}>
               {header && (
@@ -130,49 +127,6 @@ export function Thread({
             >
               {q.label}
             </button>
-          ))}
-        </div>
-      )}
-
-      {pendingDrafts.length > 0 && (
-        <div className="mt-3 flex flex-col gap-3">
-          {pendingDrafts.map((d) => {
-            const q = queue.find((i) => i.kind === 'action' && i.draftId === d.id);
-            return (
-              <DraftCard
-                key={`${d.id}-${d.version}`}
-                draft={d}
-                queued={q}
-                notice={notices[d.id]}
-                onApprove={() => onApprove(d)}
-                onReject={() => onReject(d)}
-                onEdit={(b) => onEdit(d, b)}
-                onRetry={() => q && onRetry(q.id)}
-              />
-            );
-          })}
-        </div>
-      )}
-
-      {booked.map((c) => (
-        <section key={c.id} aria-label="booked appointment" className="mt-3 rounded-2xl border border-line bg-surface p-4">
-          <p className="text-[0.8125rem] font-semibold uppercase tracking-wide text-ok">Booked</p>
-          <p className="mt-1 text-[1.0625rem] font-semibold">{c.name.split(',')[0]}</p>
-          <p className="text-[0.9375rem] text-muted">
-            {c.slot ?? 'Time to be confirmed'} · {c.name.split(',').slice(1).join(',').trim()}
-          </p>
-          {c.slot && (
-            <a href={`/api/calendar/${c.id}`} download className="ios-link mt-1 inline-flex items-center px-0 font-semibold">
-              Add to calendar
-            </a>
-          )}
-        </section>
-      ))}
-
-      {heldDrafts.length > 0 && (
-        <div className="mt-3 flex flex-col gap-2">
-          {heldDrafts.map((d) => (
-            <UndoBar key={d.id} draft={d} notice={notices[d.id]} onUndo={() => onUndo(d)} />
           ))}
         </div>
       )}

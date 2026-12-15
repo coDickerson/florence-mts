@@ -252,7 +252,7 @@ async function handleOfficeReply(
           authoredBy: 'template',
           now,
         });
-        notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. That's Leo's information, so it's your call. The message is below for your approval.` });
+        notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. That's Leo's information, so it's your call. I'll text you the exact message to approve.` });
       }
     }
     if (reading.requestsInfo.includes('records'))
@@ -264,7 +264,7 @@ async function handleOfficeReply(
   if (cand.c.state === 'booking_requested' && reading.bookingConfirmed) {
     await moveTo(db, h, cand.c.id, 'booked');
     await db.update(careCases).set({ status: 'booked' }).where(eq(careCases.id, caseId));
-    notes.push({ kind: 'alert', text: `Booked: ${short} confirmed Leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. I've saved the details, and you can add it to your calendar below.` });
+    notes.push({ kind: 'alert', text: `Booked: ${short} confirmed Leo's appointment${reading.offeredSlot ? ` for ${reading.offeredSlot}` : ''}. I've saved the details. Add it to your calendar: /api/calendar/${cand.c.id}` });
     return notes;
   }
   if (outcome.state && outcome.state !== cand.c.state) {

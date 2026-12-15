@@ -5,25 +5,10 @@ import { UNDO_WINDOW_MS } from '@/domain/drafts';
 import { checkById, selectChecks } from '@/domain/checks';
 import { getRecord } from '@/domain/memory';
 import { caseTimeAt, simNow } from '@/domain/clock';
+import { sharedList } from '@/domain/disclosure-labels';
 import type { CandidateView, DraftView, LedgerEntryView, MsgView, SyncRes } from '@/lib/api-types';
 import { isBusy } from './turns';
 
-const FIELD_LABEL: Record<string, string> = {
-  need: 'the care need',
-  age: "leo's age",
-  plan_name: 'your plan name',
-  city: 'your city',
-  child_name: "Leo's name",
-  dob: 'his date of birth',
-  member_id: 'his member ID',
-  address: 'your address',
-  guardian_contact: 'your name and contact info',
-  'dx:autism': 'that Leo is autistic',
-  meds: 'his medications',
-  records: 'records',
-};
-const labels = (fields: unknown) =>
-  ((fields as string[]) ?? []).filter((f) => !['need', 'age', 'plan_name', 'city'].includes(f)).map((f) => FIELD_LABEL[f] ?? f);
 
 export async function buildSync(db: Db, h: string, after: number): Promise<SyncRes> {
   const msgs = await db
@@ -97,7 +82,7 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
       kind: d.kind,
       recipientName: d.recipientLabel,
       body: d.body,
-      disclosed: labels(d.disclosed),
+      disclosed: sharedList(d.disclosed),
       tier: d.tier as DraftView['tier'],
       status: d.status as DraftView['status'],
       expiresAt: d.expiresAt?.toISOString() ?? null,
@@ -140,7 +125,7 @@ export async function buildLedger(db: Db, h: string): Promise<LedgerEntryView[]>
     sentAt: l.sentAt.toISOString(),
     recipientName: l.recipientLabel,
     body: l.body,
-    disclosed: labels(l.disclosed),
+    disclosed: sharedList(l.disclosed),
     basis: l.basis as LedgerEntryView['basis'],
   }));
 }

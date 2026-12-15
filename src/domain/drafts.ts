@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { and, eq, lt, lte } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { SIM_SPEED } from './clock';
-import { approvals, candidates, careCases, drafts, eventLog, ledgerEntries, outbox } from '@/db/schema';
+import { approvals, candidates, careCases, drafts, eventLog, ledgerEntries, messages, outbox } from '@/db/schema';
+import { sharedList } from './disclosure-labels';
 import type { OfficeChannel } from '@/adapters/office/types';
 import { computeTier } from './consent';
 import { getRecord } from './memory';
@@ -13,6 +14,35 @@ export const UNDO_WINDOW_MS = 30_000;
 export const APPROVAL_TTL_MS = 72 * 3600_000; // simulated time (~72 real minutes at demo speed)
 
 export type Draft = typeof drafts.$inferSelect;
+
+const joinList = (xs: string[]) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs.at(-1)}`);
+
+/**
+ * Approval happens in the thread, like texting: florence sends Dana the exact message and what it shares,
+ * and she answers by text. The text shown is the exact text that will be sent (same version she approves).
+ */
+export function approvalAsk(d: Pick<Draft, 'recipientLabel' | 'body' | 'disclosed' | 'version' | 'kind'>): string {
+  const to = d.recipientLabel.split(',')[0].trim();
+  const shared = sharedList(d.disclosed);
+  const what = d.kind === 'sca' ? 'this request to your plan' : `this to ${to}`;
+  const lead = d.version > 1 ? `Here's the updated message for ${to}.` : `Before I send ${what}, I need your OK.`;
+  return [
+    `${lead}${shared.length ? ` It shares ${joinList(shared)}.` : ''}`,
+    `"${d.body}"`,
+    `Reply "yes" to send it, tell me what to change, or say "don't send".`,
+  ].join('\n\n');
+}
+
+async function postApprovalAsk(tx: Parameters<Parameters<Db['transaction']>[0]>[0], householdId: string, d: Draft) {
+  await tx.insert(messages).values({
+    householdId,
+    thread: 'parent',
+    direction: 'out',
+    author: 'florence',
+    body: approvalAsk(d),
+    meta: { kind: 'approval_ask', draftId: d.id, version: d.version },
+  });
+}
 
 export class PolicyError extends Error {
   constructor(
@@ -88,6 +118,8 @@ export async function createDraft(db: Db, householdId: string, input: CreateDraf
     if (tier === 'standing') {
       await tx.insert(approvals).values({ householdId, draftId: d.id, version: d.version, bodyHash, via: 'standing' });
       await tx.insert(outbox).values({ householdId, draftId: d.id, sendAfter: input.now });
+    } else {
+      await postApprovalAsk(tx, householdId, d);
     }
     await tx.insert(eventLog).values({
       householdId,
@@ -180,6 +212,7 @@ export async function editDraft(
       type: 'draft_edited',
       data: { draftId, fromVersion: d.version, toVersion: updated.version },
     });
+    await postApprovalAsk(tx, householdId, updated);
     return updated;
   });
 }

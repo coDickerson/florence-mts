@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/db/client';
-import { careCases, drafts, eventLog, households, messages, outbox } from '@/db/schema';
+import { candidates, careCases, drafts, eventLog, households, messages, outbox, providers } from '@/db/schema';
 import { seedHousehold } from '@/db/seed';
 import { fixtureText, fixtureToolCall, FixtureLLM } from '@/agent/llm';
 import { runParentTurn } from '@/agent/conversation';
@@ -90,6 +90,37 @@ describe('text approvals', () => {
     const r = await executeTool(ctxFor('yes'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
     expect(r.ok).toBe(false);
     expect(r.content).toMatch(/ambiguous/);
+  });
+
+  it('with two waiting, naming one office approves only that one; naming the wrong one does nothing', async () => {
+    const d = await withOnePendingDraft(); // to Osei
+    const [ok] = await db
+      .select({ id: candidates.id })
+      .from(candidates)
+      .innerJoin(providers, eq(providers.id, candidates.providerId))
+      .where(and(eq(candidates.householdId, h), eq(providers.externalId, 'p-okafor')));
+    await executeTool(ctxFor('ask okafor about parking'), 'message_office', { candidateId: ok.id, body: 'do you have parking?' });
+    const two = await pending();
+    expect(two.length).toBe(2);
+    const okDraft = two.find((x) => x.id !== d.id)!;
+    const wrong = await executeTool(ctxFor('yes okafor'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
+    expect(wrong.ok).toBe(false);
+    const r = await executeTool(ctxFor('send the okafor one'), 'approve_pending_draft', { draftId: okDraft.id, quote: 'send' });
+    expect(r.ok).toBe(true);
+    expect((await pending()).map((x) => x.id)).toEqual([d.id]);
+    const notYes = await executeTool(ctxFor('osei maybe later'), 'approve_pending_draft', { draftId: d.id, quote: 'osei' });
+    expect(notYes.ok).toBe(false);
+  });
+
+  it('anything needing approval is texted to Dana with the exact message and what it shares', async () => {
+    const d = await withOnePendingDraft();
+    const asks = (await db.select().from(messages).where(eq(messages.householdId, h))).filter(
+      (m) => (m.meta as { kind?: string } | null)?.kind === 'approval_ask',
+    );
+    expect(asks.length).toBe(1);
+    expect(asks[0].body).toContain(d.body);
+    expect(asks[0].body).toMatch(/It shares his date of birth/);
+    expect(asks[0].body).toMatch(/Reply "yes"/);
   });
 });
 

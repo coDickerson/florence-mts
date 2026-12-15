@@ -14,7 +14,7 @@ import {
 } from '@/db/schema';
 import { checkById } from '@/domain/checks';
 import { simNow } from '@/domain/clock';
-import { approveDraft, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
+import { type Draft, approveDraft, cancelDraft, createDraft, editDraft, PolicyError, rejectDraft } from '@/domain/drafts';
 import { getFacts, upsertFact } from '@/domain/memory';
 import { BookingError, requestBooking } from '@/engine/booking';
 import { maybeDraftSca } from '@/engine/sca';
@@ -56,12 +56,35 @@ const requireQuote = (ctx: ToolContext, quote: string) => {
 
 // Allowlist, not a denylist: the WHOLE message must be a plain yes. Anything else goes back to Dana or the button.
 const YES = '(?:y|ya|yes|yeah|yep|yup|ok|okay|k|sure)';
-const DO = "(?:send it|send that|book it|approve it|approve|approved|go ahead|do it|sounds good|please do|perfect|that's fine|thats fine)";
+const DO = "(?:send it|send that|send|book it|approve it|approve|approved|go ahead|do it|sounds good|please do|perfect|that's fine|thats fine)";
 const CLEAR_YES = new RegExp(`^(?:${YES}(?: ${YES})*(?: ${DO})?|${DO})(?: please| thanks| thank you| ty)?$`);
 /** A text approval needs a plain yes from Dana, with nothing else in what she sent. */
-const requireClearYes = (ctx: ToolContext) => {
-  if (ctx.parentText.includes('?') || !CLEAR_YES.test(norm(ctx.parentText)))
-    throw new ToolRefusal('not a clear yes. ask dana to confirm, or point her to the approve button on the card');
+const requireClearYes = (ctx: ToolContext, text = norm(ctx.parentText)) => {
+  if (ctx.parentText.includes('?') || !CLEAR_YES.test(text))
+    throw new ToolRefusal('not a clear yes. ask dana to confirm which message she means, in her words');
+};
+
+/** Words naming a recipient ("dr", "okafor", "adaeze", "lakeshore"...). */
+const nameWords = (label: string) =>
+  norm(label)
+    .split(' ')
+    .filter((w) => w.length > 1);
+const FILLER = new Set(['the', 'one', 'to', 'for', 'message', 'msg', 'booking', 'request', 'office', 'dr', 's', 'that', 'a', 'and']);
+
+/**
+ * Which waiting draft Dana's yes is for. With one waiting, a plain yes. With several, she must name exactly one
+ * recipient ("send the okafor one", "yes okafor") and say nothing else but yes.
+ */
+const pickApproved = (ctx: ToolContext, pend: Draft[]): Draft => {
+  const words = norm(ctx.parentText).split(' ');
+  const named = pend.filter((d) => nameWords(d.recipientLabel).some((w) => !FILLER.has(w) && words.includes(w)));
+  if (pend.length > 1 && named.length !== 1)
+    throw new ToolRefusal(`ambiguous: ${pend.length} drafts are waiting. ask dana which one (name the recipients).`);
+  const d = pend.length === 1 ? pend[0] : named[0];
+  if (named.length && named[0].id !== d.id) throw new ToolRefusal('she named a different office than the one waiting');
+  const strip = new Set([...nameWords(d.recipientLabel), ...FILLER]);
+  requireClearYes(ctx, words.filter((w) => !strip.has(w)).join(' '));
+  return d;
 };
 
 export class ToolRefusal extends Error {}
@@ -109,7 +132,7 @@ export const TOOLS: Record<string, ToolDef> = {
           await db.select().from(drafts).where(and(eq(drafts.householdId, h), inArray(drafts.status, ['approved', 'sent'])))
         )
           .filter((d) => d.tier === 'explicit')
-          .map((d) => ({ kind: d.kind, to: d.recipientLabel, status: d.status === 'approved' ? 'approved, sending (she can still undo for a few seconds)' : 'sent' })),
+          .map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, status: d.status === 'approved' ? 'approved, goes out within 30 seconds of approval unless she says undo' : 'sent' })),
         stateMeanings: { booking_requested: 'a booking request was drafted for this office; see waitingOnDana / approvedByDana for where it is. if it is in neither, it was rejected or undone and request_booking can draft it again' },
       };
     },
@@ -145,21 +168,20 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   approve_pending_draft: {
     description:
-      "Approve a waiting draft because Dana clearly said yes to it in words. Only works when exactly one draft is waiting; if several are, ask her which (by recipient). 'yes but change X' is an edit, not an approval.",
+      "Approve a waiting draft because Dana clearly said yes to it in words. With one waiting, a plain yes. With several, only if she names one recipient (e.g. send the okafor one); otherwise ask her which. 'yes but change X' is an edit, not an approval.",
     schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
     run: async (ctx, input: { draftId: string; quote: string }) => {
       requireQuote(ctx, input.quote);
-      requireClearYes(ctx);
       const pend = await pendingDrafts(ctx.db, ctx.householdId);
-      if (pend.length !== 1) throw new ToolRefusal(`ambiguous: ${pend.length} drafts are waiting. ask dana which one (name the recipients).`);
-      const d = pend[0];
-      if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft that is waiting');
+      if (!pend.length) throw new ToolRefusal('nothing is waiting for approval');
+      const d = pickApproved(ctx, pend);
+      if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft she said yes to');
       if (d.contentAt > ctx.parentSentAt)
         throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
       const now = await simNow(ctx.db, ctx.householdId);
       const r = await approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
       return r.ok
-        ? { ...r, to: d.recipientLabel, sending: 'not sent yet: it goes out in 30 seconds; she can tap Undo until then. say that, not "sent".' }
+        ? { ...r, to: d.recipientLabel, sending: 'not sent yet: it goes out in 30 seconds; she can reply "undo" until then. say that, not "sent".' }
         : r;
     },
   },
@@ -172,7 +194,7 @@ export const TOOLS: Record<string, ToolDef> = {
     },
   },
   cancel_message: {
-    description: 'Stop something florence was going to send. If it already went out, the result says so — tell Dana honestly.',
+    description: 'Stop something florence was going to send: "undo", "stop", "wait don\'t send that". Approved messages wait 30 seconds before going out (see approvedByDana in get_status). If it already went out, the result says so — tell Dana honestly.',
     schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
     run: async (ctx, input: { draftId: string; quote: string }) => {
       requireQuote(ctx, input.quote);
