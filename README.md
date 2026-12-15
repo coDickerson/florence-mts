@@ -49,7 +49,7 @@ Needs Node 20+ (built and tested on 24) and pnpm 10 (`corepack enable` gets it) 
 1. `pnpm install` (about 2 s with a warm cache; the "ignored build scripts" warning is harmless)
 2. `cp .env.example .env.local`, then set `ANTHROPIC_API_KEY=...` in it. Leave `DATABASE_URL` and `SESSION_SECRET` alone: without `DATABASE_URL` it uses an embedded Postgres (PGlite) in `./.pglite`, created on first request.
 3. `pnpm dev`, then open http://localhost:3000 (use `pnpm dev -p 3311` if 3000 is taken).
-4. `pnpm test` runs 135 tests in about 25 s; they need no API key. `pnpm lint` and `pnpm exec tsc --noEmit` are clean.
+4. `pnpm test` runs 145 tests in about 25 s; they need no API key. `pnpm lint` and `pnpm exec tsc --noEmit` are clean.
 
 **Try it** (or skip to the live link above):
 
