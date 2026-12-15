@@ -103,6 +103,13 @@ export const TOOLS: Record<string, ToolDef> = {
             .map((c) => ({ check: checkById(c.checkId)?.label ?? c.checkId, status: c.status, quote: c.evidenceQuote })),
         })),
         waitingOnDana: pend.map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, reasons: d.tierReasons })),
+        // Approved by Dana, queued in the outbox (undo window) or just sent. Not "waiting on Dana" and not "nothing sent".
+        approvedByDana: (
+          await db.select().from(drafts).where(and(eq(drafts.householdId, h), inArray(drafts.status, ['approved', 'sent'])))
+        )
+          .filter((d) => d.tier === 'explicit')
+          .map((d) => ({ kind: d.kind, to: d.recipientLabel, status: d.status === 'approved' ? 'approved, sending (she can still undo for a few seconds)' : 'sent' })),
+        stateMeanings: { booking_requested: 'Dana approved a booking request; waiting for the office to confirm the time' },
       };
     },
   },
