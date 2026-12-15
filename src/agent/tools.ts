@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@/db/client';
 import {
@@ -46,7 +46,7 @@ const quoteField = z
   .min(1)
   .describe("Dana's exact words from her new message that justify this action (copied verbatim)");
 
-const norm = (s: string) =>
+export const norm = (s: string) =>
   s.normalize('NFKC').toLowerCase().replace(/[\u2018\u2019\u02bc`]/g, "'").replace(/[^a-z0-9']+/g, ' ').trim();
 /** The quote must be Dana's own words, on word boundaries (so "ok" can't be lifted out of "not ok" or "book"). */
 const requireQuote = (ctx: ToolContext, quote: string) => {
@@ -79,7 +79,7 @@ const GENERIC = new Set(['dr', 'pediatric', 'neurology', 'neuro', 'child', 'chil
  * Which waiting draft Dana's yes is for. With one waiting, a plain yes. With several, she must name exactly one
  * recipient ("send the okafor one", "yes okafor") and say nothing else but yes.
  */
-const pickApproved = (ctx: ToolContext, pend: Draft[]): Draft => {
+const pickApproved = (ctx: ToolContext, pend: Draft[]): { d: Draft; named: boolean } => {
   const words = norm(ctx.parentText).split(' ');
   const matched = (d: Draft) => nameWords(d.recipientLabel).filter((w) => !GENERIC.has(w) && words.includes(w));
   const named = pend.filter((d) => matched(d).length > 0);
@@ -94,7 +94,7 @@ const pickApproved = (ctx: ToolContext, pend: Draft[]): Draft => {
   // Naming the office stands in for "it": "yes send the okafor one" reads as "yes send it".
   if (named.length) rest = rest.replace(/\bsend$/, 'send it');
   requireClearYes(ctx, rest);
-  return d;
+  return { d, named: named.length > 0 };
 };
 
 export class ToolRefusal extends Error {}
@@ -105,6 +105,57 @@ const pendingDrafts = (db: Db, h: string) =>
     .from(drafts)
     .where(and(eq(drafts.householdId, h), eq(drafts.status, 'pending')))
     .orderBy(desc(drafts.createdAt));
+
+/**
+ * Every rule a text approval must pass, in one place: the approve_pending_draft tool and the no-model fast path
+ * (conversation.ts) both go through here. Returns the draft her yes is for, or throws ToolRefusal.
+ */
+export async function checkTextApproval(ctx: ToolContext, quote: string): Promise<Draft> {
+  requireQuote(ctx, quote);
+  const pend = await pendingDrafts(ctx.db, ctx.householdId);
+  if (!pend.length) throw new ToolRefusal('nothing is waiting for approval');
+  const { d, named } = pickApproved(ctx, pend);
+  // Her yes only counts for text she was actually shown: the approval text for this exact version, sent before her reply.
+  const shown = await ctx.db
+    .select({ meta: messages.meta, at: messages.createdAt })
+    .from(messages)
+    .where(and(eq(messages.householdId, ctx.householdId), eq(messages.author, 'florence')));
+  const asked = shown.some((m) => {
+    const x = m.meta as { kind?: string; draftId?: string; version?: number } | null;
+    return x?.kind === 'approval_ask' && x.draftId === d.id && x.version === d.version && m.at <= ctx.parentSentAt;
+  });
+  if (!asked) throw new ToolRefusal("she hasn't been shown this exact message yet. it will be texted to her; ask her to reply to it.");
+  if (d.contentAt > ctx.parentSentAt)
+    throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
+  // A plain yes answers florence's latest message. Unless she named the recipient, that message must be this draft's
+  // approval text, or one that mentions its recipient ("I drafted a booking request for Dr. Okafor...").
+  if (!named) {
+    const [prev] = await ctx.db
+      .select({ body: messages.body, meta: messages.meta })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.householdId, ctx.householdId),
+          eq(messages.thread, 'parent'),
+          eq(messages.author, 'florence'),
+          lte(messages.createdAt, ctx.parentSentAt),
+        ),
+      )
+      .orderBy(desc(messages.seq))
+      .limit(1);
+    const x = prev?.meta as { kind?: string; draftId?: string; version?: number } | null;
+    const surname = norm(d.recipientLabel.split(',')[0]).split(' ').at(-1);
+    const about =
+      x?.kind === 'approval_ask'
+        ? x.draftId === d.id && x.version === d.version
+        : !!prev && norm(prev.body).split(' ').some((w) => w.replace(/'s$/, '') === surname); // "Osei" or "Osei's"
+    if (!about)
+      throw new ToolRefusal(
+        `florence's last message was about something else, so her yes may answer that, not this message to ${d.recipientLabel}. ask dana which she meant.`,
+      );
+  }
+  return d;
+}
 
 const MEMORY_KEYS = ['plan', 'notes', 'availability', 'address', 'pcp', 'meds'] as const;
 
@@ -181,23 +232,8 @@ export const TOOLS: Record<string, ToolDef> = {
       "Approve a waiting draft because Dana clearly said yes to it in words. With one waiting, a plain yes. With several, only if she names one recipient (e.g. send the okafor one); otherwise ask her which. 'yes but change X' is an edit, not an approval.",
     schema: z.object({ draftId: z.string().uuid(), quote: quoteField }),
     run: async (ctx, input: { draftId: string; quote: string }) => {
-      requireQuote(ctx, input.quote);
-      const pend = await pendingDrafts(ctx.db, ctx.householdId);
-      if (!pend.length) throw new ToolRefusal('nothing is waiting for approval');
-      const d = pickApproved(ctx, pend);
+      const d = await checkTextApproval(ctx, input.quote);
       if (d.id !== input.draftId) throw new ToolRefusal('that is not the draft she said yes to');
-      // Her yes only counts for text she was actually shown: the approval text for this exact version, sent before her reply.
-      const shown = await ctx.db
-        .select({ meta: messages.meta, at: messages.createdAt })
-        .from(messages)
-        .where(and(eq(messages.householdId, ctx.householdId), eq(messages.author, 'florence')));
-      const asked = shown.some((m) => {
-        const x = m.meta as { kind?: string; draftId?: string; version?: number } | null;
-        return x?.kind === 'approval_ask' && x.draftId === d.id && x.version === d.version && m.at <= ctx.parentSentAt;
-      });
-      if (!asked) throw new ToolRefusal("she hasn't been shown this exact message yet. it will be texted to her; ask her to reply to it.");
-      if (d.contentAt > ctx.parentSentAt)
-        throw new ToolRefusal("this draft was written after dana's message, so her yes can't be for it. show it to her and let her approve the card.");
       const now = await simNow(ctx.db, ctx.householdId);
       const r = await approveDraft(ctx.db, ctx.householdId, { draftId: d.id, version: d.version, bodyHash: d.bodyHash, via: 'text', now });
       return r.ok
