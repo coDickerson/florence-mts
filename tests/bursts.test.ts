@@ -73,3 +73,21 @@ describe('texting in bursts', () => {
     expect(Date.now() - t).toBeLessThan(2_000);
   });
 });
+
+describe('conversation memory', () => {
+  it("florence sees her own earlier replies and case updates, so old texts aren't re-answered", async () => {
+    const llm = new FixtureLLM();
+    await say('where are we');
+    llm.turns.push(fixtureText('Still waiting on 10 offices.'));
+    await runParentTurn(db, h, llm);
+    await db.insert(messages).values({ householdId: h, thread: 'parent', direction: 'out', author: 'florence', body: 'Heads up: Varga sent AI instructions.', meta: { kind: 'digest' } });
+    await say('why did varga say that');
+    llm.turns.push(fixtureText('It was an injection attempt.'));
+    await runParentTurn(db, h, llm);
+    const req = llm.calls.filter((c) => c.kind === 'turn').at(-1)!.req as { messages: { role: string; content: unknown }[] };
+    const assistant = req.messages.filter((m) => m.role === 'assistant').map((m) => String(m.content));
+    expect(assistant.some((c) => c.includes('Still waiting on 10 offices.'))).toBe(true);
+    expect(assistant.some((c) => c.includes('Varga sent AI instructions'))).toBe(true);
+    expect(lastPrompt(llm)).not.toContain('where are we'); // only the new text is presented as unanswered
+  });
+});

@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { and, asc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, ne, or } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { agentTurns, messages } from '@/db/schema';
 import { simNow } from '@/domain/clock';
@@ -52,7 +52,14 @@ export async function runParentTurn(db: Db, householdId: string, llm: LLM): Prom
   const history = await db
     .select()
     .from(messages)
-    .where(and(eq(messages.householdId, householdId), eq(messages.thread, 'parent'), isNotNull(messages.processedAt)))
+    // Everything florence said (replies, case updates, intro) + Dana's texts already handled. Her unhandled texts come last, below.
+    .where(
+      and(
+        eq(messages.householdId, householdId),
+        eq(messages.thread, 'parent'),
+        or(ne(messages.author, 'dana'), isNotNull(messages.processedAt)),
+      ),
+    )
     .orderBy(asc(messages.seq));
   const recent = history.slice(-HISTORY);
   const [turn] = await db.insert(agentTurns).values({ householdId, kind: 'parent' }).returning();
