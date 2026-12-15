@@ -98,6 +98,7 @@ export async function buildSync(db: Db, h: string, after: number): Promise<SyncR
     name: p.name,
     distanceMi: p.distanceMi,
     state: c.state,
+    slot: (c.offeredSlots as string[] | null)?.[0] ?? null,
     checks: checkDefs.map((def) => {
       const row = checks.find((x) => x.candidateId === c.id && x.checkId === def.id);
       return {

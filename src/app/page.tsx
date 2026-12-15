@@ -134,6 +134,7 @@ export default function Home() {
             clearNotice(d.id);
             enqueueAction({ op: 'reject', draftId: d.id });
           }}
+          booked={sync.candidates.filter((c) => c.state === 'booked')}
           onUndo={async (d: DraftView) => {
             clearNotice(d.id);
             try {

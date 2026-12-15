@@ -1,6 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef } from 'react';
-import type { DraftView, MsgView, QuickAction } from '@/lib/api-types';
+import type { CandidateView, DraftView, MsgView, QuickAction } from '@/lib/api-types';
 import type { QueueItem } from '@/lib/offlineQueue';
 import { MessageBubble } from './MessageBubble';
 import { DraftCard } from './DraftCard';
@@ -21,6 +21,7 @@ export function Thread({
   onReject,
   onEdit,
   onUndo,
+  booked = [],
 }: {
   messages: MsgView[];
   pending: Extract<QueueItem, { kind: 'message' }>[];
@@ -36,6 +37,7 @@ export function Thread({
   onReject: (d: DraftView) => void;
   onEdit: (d: DraftView, body: string) => void;
   onUndo: (d: DraftView) => void;
+  booked?: CandidateView[];
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
@@ -127,6 +129,21 @@ export function Thread({
           })}
         </div>
       )}
+
+      {booked.map((c) => (
+        <section key={c.id} aria-label="booked appointment" className="mt-3 rounded-2xl border border-line bg-surface p-4">
+          <p className="text-[0.8125rem] font-semibold uppercase tracking-wide text-ok">booked</p>
+          <p className="mt-1 text-[1.0625rem] font-semibold">{c.name.split(',')[0]}</p>
+          <p className="text-[0.9375rem] text-muted">
+            {c.slot ?? 'time to be confirmed'} · {c.name.split(',').slice(1).join(',').trim()}
+          </p>
+          {c.slot && (
+            <a href={`/api/calendar/${c.id}`} download className="ios-link mt-1 inline-flex items-center px-0 font-semibold">
+              Add to calendar
+            </a>
+          )}
+        </section>
+      ))}
 
       {heldDrafts.length > 0 && (
         <div className="mt-3 flex flex-col gap-2">

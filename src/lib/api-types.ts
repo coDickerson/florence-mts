@@ -73,6 +73,8 @@ export interface CandidateView {
   name: string;
   distanceMi: number;
   state: string;
+  /** The time the office offered (their words), if any. */
+  slot?: string | null;
   checks: CheckView[];
 }
 
