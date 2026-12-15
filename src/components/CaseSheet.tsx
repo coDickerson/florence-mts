@@ -5,12 +5,28 @@ import { fmtTime, plainState } from '@/lib/format';
 import { Sheet } from './Sheet';
 
 const BADGE: Record<CheckView['status'], { text: string; cls: string }> = {
-  confirmed: { text: '✓ Confirmed by office', cls: 'text-ok' },
-  refuted: { text: '✗ Office said no', cls: 'text-bad' },
+  confirmed: { text: '✓ Office confirmed', cls: 'text-ok' },
+  refuted: { text: '✗ Office says no', cls: 'text-bad' },
   claimed: { text: 'Listed, not verified', cls: 'text-warn' },
   unknown: { text: 'Not checked yet', cls: 'text-muted' },
   conflicting: { text: 'Sources disagree', cls: 'text-warn' },
 };
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Plain words for a recorded value: yes/no is already in the badge; slot details read as a sentence. */
+function valueText(v?: string): string | null {
+  if (!v || v === 'true' || v === 'false') return null;
+  try {
+    const o = JSON.parse(v) as { days?: number | null; waitlistWeeks?: number | null };
+    if (o && typeof o === 'object') {
+      if (o.waitlistWeeks) return `Waitlist about ${o.waitlistWeeks} weeks`;
+      if (o.days != null) return `Opening in about ${o.days} days`;
+      return null;
+    }
+  } catch {}
+  return v;
+}
 
 function Check({ c }: { c: CheckView }) {
   const [open, setOpen] = useState(false);
@@ -19,11 +35,11 @@ function Check({ c }: { c: CheckView }) {
   const head = (
     <>
       <span className="block text-[1rem]">
-        {c.label}
+        {cap(c.label)}
         {c.importance === 'must' && <span className="text-muted"> (must have)</span>}
       </span>
       <span className={`block text-[0.9375rem] font-medium ${b.cls}`}>{b.text}</span>
-      {c.value && <span className="block text-[0.875rem] text-muted">{c.value}</span>}
+      {valueText(c.value) && <span className="block text-[0.875rem] text-muted">{valueText(c.value)}</span>}
     </>
   );
   return (
@@ -32,12 +48,12 @@ function Check({ c }: { c: CheckView }) {
         <>
           <button type="button" className="w-full min-h-[2.75rem] text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
             {head}
-            <span className="block text-[0.8125rem] text-muted underline">{open ? 'hide what they said' : 'see what they said'}</span>
+            <span className="block text-[0.8125rem] text-muted underline">{open ? 'Hide what they said' : 'See what they said'}</span>
           </button>
           {open && (
             <blockquote className="mt-1 rounded-xl bg-canvas p-3 text-[0.9375rem]">
               &ldquo;{c.quote}&rdquo;
-              {c.checkedAt && <span className="mt-1 block text-[0.8125rem] text-muted">checked {fmtTime(c.checkedAt)}</span>}
+              {c.checkedAt && <span className="mt-1 block text-[0.8125rem] text-muted">Checked {fmtTime(c.checkedAt)}</span>}
             </blockquote>
           )}
         </>
@@ -71,7 +87,7 @@ export function CaseSheet({
               <li key={c.id} className="rounded-2xl border border-line p-3">
                 <h3 className="text-[1.0625rem] font-semibold">{c.name}</h3>
                 <p className="text-[0.9375rem] text-muted">
-                  {c.distanceMi} miles away &middot; {plainState(c.state)}
+                  {c.distanceMi} miles away &middot; {cap(plainState(c.state))}
                 </p>
                 <ul className="mt-2">
                   {c.checks.map((k) => (
@@ -80,7 +96,7 @@ export function CaseSheet({
                 </ul>
                 {office.length > 0 && (
                   <details className="mt-2">
-                    <summary className="min-h-[2.75rem] cursor-pointer py-2 text-[0.9375rem]">messages with this office ({office.length})</summary>
+                    <summary className="min-h-[2.75rem] cursor-pointer py-2 text-[0.9375rem]">Messages with this office ({office.length})</summary>
                     <ul className="flex flex-col gap-2">
                       {office.map((m) => (
                         <li key={m.seq} className="rounded-xl bg-canvas p-2 text-[0.9375rem]">

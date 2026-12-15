@@ -4,6 +4,19 @@ export function fmtTime(iso: string): string {
   return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+const STATE: Record<string, string> = {
+  discovered: 'found, not contacted yet',
+  inquiring: 'contacting',
+  awaiting_reply: 'waiting for their reply',
+  eligible: 'can see Leo, no time offered yet',
+  slot_offered: 'time offered',
+  booking_requested: 'booking requested',
+  booked: 'booked',
+  waitlisted: 'waitlist',
+  ineligible: 'ruled out',
+  unreachable: 'never answered',
+  dropped: 'dropped',
+};
 export function plainState(s: string): string {
-  return s.replace(/[_-]+/g, ' ').toLowerCase();
+  return STATE[s] ?? s.replace(/[_-]+/g, ' ').toLowerCase();
 }
