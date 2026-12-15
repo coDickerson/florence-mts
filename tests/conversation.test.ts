@@ -320,7 +320,7 @@ describe('approve and undo without the model', () => {
     await executeTool(ctxFor('ask okafor about parking'), 'message_office', { candidateId: (await okaforCandidate()).id, body: 'do you have parking?' });
     const okDraft = (await pending()).find((x) => x.id !== d.id)!;
     expect((await executeTool(ctxFor('yes okafor'), 'approve_pending_draft', { draftId: okDraft.id, quote: 'yes' })).ok).toBe(true);
-    expect((await executeTool(ctxFor('yes'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' })).ok).toBe(true);
+    expect((await executeTool(ctxFor('yes osei'), 'approve_pending_draft', { draftId: d.id, quote: 'yes' })).ok).toBe(true);
     await say('undo');
     const llm = new FixtureLLM();
     llm.turns.push(fixtureText('Which one should I stop, Dr. Okafor or Dr. Osei?'));
@@ -341,4 +341,43 @@ describe('approve and undo without the model', () => {
       expect((await draftById(d.id)).status).toBe('pending');
     });
   }
+});
+
+describe('a yes to a different question', () => {
+  const florenceSays = (body: string) => db.insert(messages).values({ householdId: h, thread: 'parent', direction: 'out', author: 'florence', body });
+  const later = () => new Date(Date.now() + 1000);
+
+  it('a plain yes after florence asked something else does not approve the waiting draft', async () => {
+    const d = await withOnePendingDraft(); // to Dr. Kwame Osei
+    await florenceSays('Want me to widen the search?');
+    const r = await executeTool(ctxFor('yes', later()), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
+    expect(r.ok).toBe(false);
+    expect(r.content).toMatch(/ask dana which/);
+    expect((await pending()).length).toBe(1);
+  });
+
+  it('naming the recipient still approves it', async () => {
+    const d = await withOnePendingDraft();
+    await florenceSays('Want me to widen the search?');
+    const r = await executeTool(ctxFor('yes osei', later()), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
+    expect(r.ok).toBe(true);
+  });
+
+  it("a plain yes counts when florence's last message was about that draft's recipient", async () => {
+    const d = await withOnePendingDraft();
+    await florenceSays("I drafted a reply to Dr. Osei's office with Leo's date of birth. Reply yes to send it.");
+    const r = await executeTool(ctxFor('yes', later()), 'approve_pending_draft', { draftId: d.id, quote: 'yes' });
+    expect(r.ok).toBe(true);
+  });
+
+  it('the no-model fast path follows the same rule', async () => {
+    const d = await withOnePendingDraft();
+    await florenceSays('Want me to widen the search?');
+    await say('yes', later());
+    const llm = new FixtureLLM();
+    llm.turns.push(fixtureText('Do you mean widen the search, or send the message to Dr. Osei?'));
+    await runParentTurn(db, h, llm);
+    expect(llm.calls.length).toBe(1);
+    expect((await draftById(d.id)).status).toBe('pending');
+  });
 });
