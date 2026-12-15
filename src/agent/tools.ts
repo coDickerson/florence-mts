@@ -172,6 +172,19 @@ export const TOOLS: Record<string, ToolDef> = {
         .where(eq(candidates.householdId, h));
       const checks = await db.select().from(criterionChecks).where(eq(criterionChecks.householdId, h));
       const pend = await pendingDrafts(db, h);
+      // An office is an option only once it has answered in its own words; directory listings are often wrong.
+      const answered = new Set(checks.filter((c) => ['confirmed', 'refuted', 'conflicting'].includes(c.status)).map((c) => c.candidateId));
+      if (answered.size === 0) {
+        return {
+          caseStatus: cs?.status,
+          need: cs?.need,
+          preferences: cs?.preferences,
+          officesAsked: rows.map((r) => r.name),
+          options:
+            'none yet. no office has answered, so there are no options to list: directory listings are often wrong. do not list offices, distances or "closest" ones as options. say how many offices you asked and that you will text her when they answer.',
+          waitingOnDana: pend.map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, version: d.version, body: d.body, reasons: d.tierReasons })),
+        };
+      }
       return {
         caseStatus: cs?.status,
         need: cs?.need,
