@@ -4,7 +4,7 @@ import { rateEvents } from '@/db/schema';
 
 export const LIMITS = {
   parent_msg: { max: 30, windowMs: 10 * 60_000 },
-  llm_call: { max: 60, windowMs: 60 * 60_000 },
+  llm_call: { max: 150, windowMs: 60 * 60_000 }, // a full demo run is ~20-30 calls; room for rehearsals
   office_console: { max: 30, windowMs: 10 * 60_000 },
 } as const;
 export type Bucket = keyof typeof LIMITS;

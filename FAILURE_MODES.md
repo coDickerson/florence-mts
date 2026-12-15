@@ -18,9 +18,9 @@ A cleverer injection won't be *flagged* to Dana.
 Any date-like string, 6+ digits, or the substring "leo" (e.g. "Leonard") escalates a message to explicit approval. Safe, but it adds taps.
 *Fix:* entity-aware scanning against the household's actual values; per-field allowlists Dana controls.
 
-**4. Text approval is deliberately narrow.**
-"yeah do it for okafor" is refused (only plain yeses count) and Dana is pointed to the button. A false negative by design.
-*Fix:* name-resolved approvals ("yes to okafor") with the same version/hash binding.
+**4. Approval by text is deliberately narrow.**
+All approvals happen by text (no buttons). A yes counts only if, after removing the office name she used, the rest is a plain yes ("yes", "ok send it", "yes send the okafor one"), and only for the exact version whose approval text was sent before her reply. "yeah do it for okafor, and mention his meds" is refused and florence asks again. A false negative by design; with two messages waiting, a bare "yes" always gets "which one?".
+*Fix:* a confirm-by-repeat step ("send Okafor?" → "yes") for phrasings the parser rejects.
 
 **5. Sandbox sessions aren't accounts.**
 A cookie is the identity; clearing it loses the household. Real florence needs phone-number verification and account recovery.
@@ -60,7 +60,7 @@ A draft waiting on Dana expires after 24h (sim) and she's told. There are no gen
 *Fix:* one nudge at ~12h, batched into the digest.
 
 **14. Undo only covers what Dana approved.**
-Approved messages wait 30 real seconds and can be undone. Automatic (standing-tier) inquiries go out on the next tick with no undo; they contain nothing identifying, but Dana can't take one back.
+Approved messages wait 30 real seconds and can be undone by texting "undo". Because undo goes through a conversation turn (a few seconds), the effective window is ~20 seconds. Automatic (standing-tier) inquiries go out on the next tick with no undo; they contain nothing identifying, but Dana can't take one back.
 *Fix:* a short hold plus a "pause outreach" on those too.
 
 **14b. Burst handling is timing-based.**
@@ -71,7 +71,7 @@ florence waits for ~2.5s of quiet (and no typing) before answering, up to 15s. A
 `SIM_SPEED=60` makes offices answer within minutes; set `SIM_SPEED=1` for real time. Approval expiry and follow-ups are in case-clock time (72 case-hours ≈ 72 real minutes in the demo).
 
 **14d. Calendar times are floating local time.**
-The `.ics` has no time zone, so it shows 9:30 wherever the phone is. That's right for a local family; a traveling parent would see it shifted. Slot text that can't be parsed means no calendar button rather than a guess.
+The `.ics` has no time zone, so it shows 9:30 wherever the phone is. That's right for a local family; a traveling parent would see it shifted. Slot text that can't be parsed means no calendar link rather than a guess.
 
 **15. Distress handling is prompt-level.**
 florence is instructed to respond as a person, offer to pause the search (a real tool, tested), and point to 911/988 for danger. There's no human escalation path.
@@ -92,3 +92,10 @@ Exceptions (ghost offices, injections, expiry, dead ends) are deterministic engi
 
 **20. NPPES is mapped but not wired.**
 Real directory data has no plan/network info; the verification loop is exactly why that's OK, but it isn't exercised here.
+
+**21. The sandbox only advances while someone is looking.**
+There's no background worker: each household's engine runs when Dana sends a message or the app syncs. Close the tab and offices "reply" the next time it opens. Fine for a demo; production would run the same tick from a queue/schedule.
+*Fix:* a scheduled job per active case (the tick is already idempotent and single-flight).
+
+**22. Rate limits are per sandbox.**
+150 model calls/hour and 30 texts/10 min per household. A very long demo session can hit them; florence then says it will pick up shortly and sends nothing.
