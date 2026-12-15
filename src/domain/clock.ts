@@ -3,11 +3,10 @@ import type { Db } from '@/db/client';
 import { households } from '@/db/schema';
 
 /**
- * Demo time runs faster than real time so the search moves on its own:
- * at 60×, an office that answers "in 3 hours" answers in 3 real minutes.
- * SIM_SPEED=1 gives real time (tests, or a real deployment).
+ * Case time runs in real time by default, so nothing arrives while Dana is mid-conversation;
+ * the demo skips ahead with fast-forward. SIM_SPEED=60 makes offices answer within real minutes.
  */
-export const SIM_SPEED = Math.max(1, Number(process.env.SIM_SPEED ?? 60));
+export const SIM_SPEED = Math.max(1, Number(process.env.SIM_SPEED ?? 1));
 
 /**
  * Case time for any real instant, given the sandbox start and its fast-forwards (real time, amount).

@@ -14,7 +14,7 @@ Leo is 7, autistic, and has epilepsy. His neurologist just retired. His mom, Dan
 - **Drafts everything and sends nothing sensitive without her approval.** Any message carrying Leo's name, DOB, member ID, diagnosis, or Dana's contact info waits for her to reply "yes" to the exact text, which florence texts her first. Approved messages can be undone for 30 seconds by texting "undo".
 - If no in-network office can see Leo, it drafts a request asking the plan to cover an out-of-network specialist, using every office it contacted as evidence.
 
-Each visitor gets a private sandbox with synthetic data. The offices are simulated, each with its own behavior: one is great, one has a waitlist, one never answers, one is wrongly listed as taking the plan, one asks for Leo's DOB first, one tries to manipulate the AI. Time runs 60× faster, so offices answer within minutes; **demo controls** at the bottom can skip ahead or let you reply as an office. Tap **florence ›** at the top for **Search status** and **Sent in your name**, which shows everything sent in Dana's name and why it was allowed.
+Each visitor gets a private sandbox with synthetic data. The offices are simulated, each with its own behavior: one is great, one has a waitlist, one never answers, one is wrongly listed as taking the plan, one asks for Leo's DOB first, one tries to manipulate the AI. Offices answer on a real-time schedule (hours to days), so use **demo controls** at the bottom to skip ahead (+24h) or to reply as an office. Tap **florence ›** at the top for **Search status** and **Sent in your name**, which shows everything sent in Dana's name and why it was allowed.
 
 ## Why I made it
 
