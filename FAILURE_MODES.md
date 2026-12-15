@@ -59,8 +59,19 @@ The simulator formats in UTC at a fixed 9:30am; there's no timezone handling for
 A draft waiting on Dana expires after 24h (sim) and she's told. There are no gentle reminders before that.
 *Fix:* one nudge at ~12h, batched into the digest.
 
-**14. Undo-send was cut for time.**
-Standing-tier inquiries send on the next tick. The outbox already supports `send_after`; a 30s undo window is a small add.
+**14. Undo only covers what Dana approved.**
+Approved messages wait 30 real seconds and can be undone. Automatic (standing-tier) inquiries go out on the next tick with no undo; they contain nothing identifying, but Dana can't take one back.
+*Fix:* a short hold plus a "pause outreach" on those too.
+
+**14b. Burst handling is timing-based.**
+florence waits for ~2.5s of quiet (and no typing) before answering, up to 15s. A very slow typist who pauses mid-thought can still get an early answer, but the next text then supersedes or extends it.
+*Fix:* a client "draft in progress" signal with a longer window, plus a model check for "she seems to be mid-thought".
+
+**14c. Demo time runs 60× faster.**
+`SIM_SPEED=60` makes offices answer within minutes; set `SIM_SPEED=1` for real time. Approval expiry and follow-ups are in case-clock time (72 case-hours ≈ 72 real minutes in the demo).
+
+**14d. Calendar times are floating local time.**
+The `.ics` has no time zone, so it shows 9:30 wherever the phone is. That's right for a local family; a traveling parent would see it shifted. Slot text that can't be parsed means no calendar button rather than a guess.
 
 **15. Distress handling is prompt-level.**
 florence is instructed to respond as a person, offer to pause the search (a real tool, tested), and point to 911/988 for danger. There's no human escalation path.

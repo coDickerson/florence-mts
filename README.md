@@ -14,7 +14,7 @@ Dana texts florence like any other contact. Behind the thread, a case engine con
 
 Open it on a phone (or a narrow window). Then:
 
-1. Ask "where are we?" with typos. florence answers from verified state only.
+1. Ask "where are we?" with typos, or text twice in a row ("what are we waiting for" … "and what are my options"). florence waits until you've stopped typing and answers both in one reply. Time runs 60× faster, so offices start answering within a minute or two on their own.
 2. **demo controls → +24h.** Offices reply. Watch florence sort them:
    - **Okafor**: checks out, slot offered.
    - **Castellanos**: *listed* as taking Medi-Cal; the office says no. Ruled out.
@@ -22,9 +22,10 @@ Open it on a phone (or a narrow window). Then:
    - **Osei**: wants Leo's DOB first → a draft card for Dana. Nothing leaves without her tap.
    - **Marsh**: never answers. Two follow-ups, then marked a dead end.
 3. Reply **"yes?"** or **"i guess"** to a draft. Not an approval. **"yes but change the phone"** → edit, not approval. Two drafts waiting + "yes" → florence asks which.
-4. Double-tap approve, approve an old version, go offline mid-send, double-text. Each is handled (see below).
-5. **Sent** (top right) shows every message sent in Dana's name: exact text, what it disclosed, and why it was allowed.
-6. **demo controls → reply as an office** to inject anything you like.
+4. Approve a card and hit **Undo** within 30 seconds: nothing is sent. Double-tap approve, approve an old version, go offline mid-send. Each is handled.
+5. Tap **book …**, approve, and once the office confirms, **Add to calendar** downloads an `.ics` with a day-before reminder.
+6. **Sent** (top right) shows every message sent in Dana's name: exact text, what it disclosed, and why it was allowed.
+7. **demo controls → reply as an office** to inject anything you like.
 
 ---
 
@@ -61,6 +62,8 @@ Postgres (Supabase): drafts · approvals · transactional outbox · append-only 
 ```
 
 - **Hybrid, on purpose.** The model is good at language (Dana's typos, office replies). Money and privacy decisions are code: what's sent, to whom, when, and what counts as verified. The agent can *propose*; only domain functions with DB checks can *act*.
+- **Conversation that behaves like texting.** The composer pings "typing"; florence waits for a quiet gap so a burst of texts gets one answer. If a new text lands while it's mid-reply, that reply is thrown away and it re-answers everything (unless it already acted, in which case it says what it did). Repeats and garbled texts are flagged to the model, which never acts on unclear input.
+- **Undo-send.** Approved messages wait 30 real seconds in the outbox; Undo cancels them before any send.
 - **Transactional outbox.** Approve + enqueue in one transaction; the dispatcher sends each draft at most once (`unique(draft_id)`, `FOR UPDATE SKIP LOCKED`) and writes the ledger. Double approvals, retries and races can't double-send (tested concurrently).
 - **Evidence rule.** A criterion is "confirmed" only if the reader's quote is literally in the office's message. Directory listings are stored as "listed", never "confirmed". Contradictions → "conflicting" until clarified.
 - **Check packs.** Criteria are data (`src/domain/checks/`): base (accepting, plan, age, ongoing care, referral, earliest slot) + epilepsy + autism packs selected from the family record. Adding a specialty = adding a pack.
@@ -90,8 +93,7 @@ Production: `DATABASE_URL` (Supabase transaction pooler), `ANTHROPIC_API_KEY`, `
 ## What I cut, and what still fails
 
 See **[FAILURE_MODES.md](FAILURE_MODES.md)**: every known way this can still go wrong and how I'd fix it with more time. Cuts were made for time, not missed:
-- 30-second undo-send (outbox already has `send_after`)
-- calendar `.ics`, intake-form prefill, voice notes
+- intake-form prefill, voice notes
 - a separate supervisor agent: exceptions are handled by deterministic engine rules instead (cheaper, testable)
 - second guardian (modeled in the schema only)
 

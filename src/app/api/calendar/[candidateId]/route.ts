@@ -25,7 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ candidateId: st
       slot,
       durationMin: 60,
       title: `${r.child.name} — ${row.p.name.split(',')[0]}`,
-      location: `${row.p.name.split(',').slice(1).join(',').trim()}, ${row.p.address}, ${row.p.city}`,
+      location: `${row.p.name.split(',').slice(1).join(',').trim()}, ${row.p.address}`,
       notes: `new-patient neurology visit. arrive 15 min early. bring: seizure log, med list (${r.meds.join(', ') || 'current meds'}), insurance card. booked by florence.`,
     });
     return new Response(ics, {
