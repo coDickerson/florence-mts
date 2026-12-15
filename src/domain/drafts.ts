@@ -33,6 +33,24 @@ export function approvalAsk(d: Pick<Draft, 'recipientLabel' | 'body' | 'disclose
   ].join('\n\n');
 }
 
+/** Texts Dana any waiting draft she hasn't been asked about yet (the engine calls this after its update). */
+export async function postMissingAsks(db: Db, householdId: string) {
+  const pend = await db.select().from(drafts).where(and(eq(drafts.householdId, householdId), eq(drafts.status, 'pending')));
+  if (!pend.length) return;
+  const asked = await db
+    .select({ meta: messages.meta })
+    .from(messages)
+    .where(and(eq(messages.householdId, householdId), eq(messages.author, 'florence')));
+  const done = new Set(
+    asked
+      .map((m) => m.meta as { kind?: string; draftId?: string; version?: number } | null)
+      .filter((m) => m?.kind === 'approval_ask')
+      .map((m) => `${m!.draftId}:${m!.version}`),
+  );
+  for (const d of pend.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()))
+    if (!done.has(`${d.id}:${d.version}`)) await db.transaction((tx) => postApprovalAsk(tx, householdId, d));
+}
+
 async function postApprovalAsk(tx: Parameters<Parameters<Db['transaction']>[0]>[0], householdId: string, d: Draft) {
   await tx.insert(messages).values({
     householdId,
@@ -66,6 +84,8 @@ export interface CreateDraftInput {
   /** Only 'template' text (built by code from check packs) can use standing permission. */
   authoredBy: 'template' | 'model';
   now: Date;
+  /** false: the caller posts the approval text later (the engine sends it after its update). */
+  announce?: boolean;
 }
 
 /**
@@ -118,7 +138,7 @@ export async function createDraft(db: Db, householdId: string, input: CreateDraf
     if (tier === 'standing') {
       await tx.insert(approvals).values({ householdId, draftId: d.id, version: d.version, bodyHash, via: 'standing' });
       await tx.insert(outbox).values({ householdId, draftId: d.id, sendAfter: input.now });
-    } else {
+    } else if (input.announce !== false) {
       await postApprovalAsk(tx, householdId, d);
     }
     await tx.insert(eventLog).values({

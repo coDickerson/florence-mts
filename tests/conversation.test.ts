@@ -125,6 +125,10 @@ describe('text approvals', () => {
     expect(asks[0].body).toContain(d.body);
     expect(asks[0].body).toMatch(/It shares his date of birth/);
     expect(asks[0].body).toMatch(/Reply "yes"/);
+    const digest = (await db.select().from(messages).where(eq(messages.householdId, h))).filter(
+      (m) => (m.meta as { kind?: string } | null)?.kind === 'digest',
+    );
+    expect(asks[0].seq).toBeGreaterThan(digest.at(-1)!.seq); // the ask comes after the update that mentions it
   });
 });
 

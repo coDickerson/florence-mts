@@ -8,7 +8,7 @@ import type { LLM } from '@/agent/llm';
 import { selectChecks } from '@/domain/checks';
 import { transitionCandidate } from '@/domain/candidates';
 import { simNow } from '@/domain/clock';
-import { createDraft, dispatchDue, expireDrafts, PolicyError } from '@/domain/drafts';
+import { createDraft, dispatchDue, expireDrafts, PolicyError, postMissingAsks } from '@/domain/drafts';
 import { recordFinding, setClaimed } from '@/domain/evidence';
 import { getRecord } from '@/domain/memory';
 import type { CandidateState, Check, HouseholdRecord } from '@/domain/types';
@@ -125,6 +125,8 @@ export async function tick(db: Db, householdId: string, deps: TickDeps): Promise
       meta: { kind: 'digest' },
     });
   }
+  // Approval texts come after the update that explains them.
+  await postMissingAsks(db, householdId);
   return { digest: digest.map((n) => n.text) };
 }
 
@@ -251,6 +253,7 @@ async function handleOfficeReply(
           declared: fields as never,
           authoredBy: 'template',
           now,
+          announce: false, // asked right after this update
         });
         notes.push({ kind: 'alert', text: `${short}'s office wants ${fields.map(humanField).join(', ')} before they'll answer. That's Leo's information, so it's your call. I'll text you the exact message to approve.` });
       }
