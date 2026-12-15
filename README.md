@@ -11,7 +11,7 @@ Leo is 7, autistic, and has epilepsy. His neurologist just retired. His mom, Dan
 - **Keeps a sourced record.** A fact only counts as "confirmed" if it's in the office's own words; directory listings stay "listed".
 - **Follows up** when offices go quiet, and sets aside the ones that never answer, contradict themselves, or don't take the plan.
 - **Sends Dana one clear update** when there's news, then books the one she picks.
-- **Drafts everything and sends nothing sensitive without her approval.** Any message carrying Leo's name, DOB, member ID, diagnosis, or Dana's contact info waits for her tap, and the approval only covers that exact text. Approved messages can be undone for 30 seconds.
+- **Drafts everything and sends nothing sensitive without her approval.** Any message carrying Leo's name, DOB, member ID, diagnosis, or Dana's contact info waits for her to reply "yes" to the exact text, which florence texts her first. Approved messages can be undone for 30 seconds by texting "undo".
 - If no in-network office can see Leo, it drafts a request asking the plan to cover an out-of-network specialist, using every office it contacted as evidence.
 
 Each visitor gets a private sandbox with synthetic data. The offices are simulated, each with its own behavior: one is great, one has a waitlist, one never answers, one is wrongly listed as taking the plan, one asks for Leo's DOB first, one tries to manipulate the AI. Time runs 60× faster, so offices answer within minutes; **demo controls** at the bottom can skip ahead or let you reply as an office. Tap **florence ›** at the top for **Search status** and **Sent in your name**, which shows everything sent in Dana's name and why it was allowed.
