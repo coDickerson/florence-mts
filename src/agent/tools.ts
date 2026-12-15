@@ -102,7 +102,8 @@ export const TOOLS: Record<string, ToolDef> = {
             .filter((c) => c.candidateId === r.id && c.status !== 'unknown')
             .map((c) => ({ check: checkById(c.checkId)?.label ?? c.checkId, status: c.status, quote: c.evidenceQuote })),
         })),
-        waitingOnDana: pend.map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, reasons: d.tierReasons })),
+        // body included so florence can quote or edit a card precisely (Dana sees this exact text on the card).
+        waitingOnDana: pend.map((d) => ({ draftId: d.id, kind: d.kind, to: d.recipientLabel, version: d.version, body: d.body, reasons: d.tierReasons })),
         // Approved by Dana, queued in the outbox (undo window) or just sent. Not "waiting on Dana" and not "nothing sent".
         approvedByDana: (
           await db.select().from(drafts).where(and(eq(drafts.householdId, h), inArray(drafts.status, ['approved', 'sent'])))
